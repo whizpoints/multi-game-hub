@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MULTIPLAYER BATTLE HUB • LUDO & MONOPOLY</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Rajdhani:wght@600;700;800;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="landing.css?v=5">
+  <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.2/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <!-- DYNAMIC AMBIENT MOVING GLOW BACKGROUND -->
+  <div class="ambient-mesh-glow" aria-hidden="true">
+    <div class="glow-orb orb-1"></div>
+    <div class="glow-orb orb-2"></div>
+    <div class="glow-orb orb-3"></div>
+    <div class="glow-orb orb-4"></div>
+  </div>
+
+  <div class="container">
+    <!-- PUBG ESPORTS NAVBAR -->
+    <header class="pubg-navbar">
+      <a href="/" class="brand-logo">
+        <div class="brand-icon">
+          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14.5 17.5L3 6V3h3l11.5 11.5"/>
+            <path d="M13 19l6-6"/>
+            <path d="M16 16l4 4"/>
+            <path d="M19 21l2-2"/>
+            <path d="M14.5 6.5L18 3h3v3l-3.5 3.5"/>
+            <path d="M5 19l4-4"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1>GAME HUB</h1>
+          <span>TACTICAL MULTIPLAYER ARENA</span>
+        </div>
+      </a>
+      
+      <div class="nav-links">
+        <a href="#wall-of-fame" class="nav-link">
+          <svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.45 1-1 1H8v4h8v-4h-1c-.55 0-1-.45-1-1v-2.34"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2z"/></svg>
+          <span>Wall of Fame</span>
+        </a>
+        <a href="#analytics" class="nav-link">
+          <svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+          <span>Analytics</span>
+        </a>
+        <a href="#matches" class="nav-link">
+          <svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+          <span>Match Intel</span>
+        </a>
+        
+        <div class="lan-pill" id="lan-ip-card">
+          <span class="lan-pulse-dot"></span>
+          <span>
+            <svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><circle cx="12" cy="20" r="1"/></svg>
+            <strong>Wi-Fi Link:</strong> <code id="hub-ip-display">Loading...</code>
+          </span>
+          <button id="copy-hub-ip-btn" class="copy-mini-btn">Copy</button>
+        </div>
+
+        <button id="open-audio-settings-btn" class="copy-mini-btn btn-sound-toggle" title="Audio Settings">
+          <svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>Sound</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- HERO ARENA CARDS -->
+    <section class="hero-arena-grid">
+      <!-- LUDO ARENA -->
+      <div class="arena-card card-ludo">
+        <div class="card-glow-bg"></div>
+        <div class="arena-card-body">
+          <span class="arena-badge badge-ludo">
+            <svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.5" cy="8.5" r="1.5" fill="currentColor"/><circle cx="15.5" cy="8.5" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="8.5" cy="15.5" r="1.5" fill="currentColor"/><circle cx="15.5" cy="15.5" r="1.5" fill="currentColor"/></svg>
+            <span>Strategic Combat • 2-4 Players</span>
+          </span>
+          <h2 class="arena-title">LUDO ROYALE</h2>
+          <p class="arena-desc">Fast-paced tactical token elimination. Roll the dice, capture enemy pawns, trigger kill streaks, and secure victory in the home triangle.</p>
+          <div class="arena-features">
+            <span class="feature-tag">
+              <svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>
+              <span>Precision Movement</span>
+            </span>
+            <span class="feature-tag">
+              <svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>
+              <span>Kill Streaks</span>
+            </span>
+            <span class="feature-tag">
+              <svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              <span>Safe Zone Tactics</span>
+            </span>
+            <span class="feature-tag">
+              <svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+              <span>Wi-Fi Multiplayer</span>
+            </span>
+          </div>
+        </div>
+        <a href="/play" class="arena-btn btn-ludo">
+          <span>ENTER LUDO ARENA</span>
+          <svg class="btn-arrow-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+        </a>
+      </div>
+
+      <!-- MONOPOLY ARENA -->
+      <div class="arena-card card-monopoly">
+        <div class="card-glow-bg"></div>
+        <div class="arena-card-body">
+          <span class="arena-badge badge-monopoly">
+            <svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M6 21V7l8-4v18"/><path d="M14 11h4v10"/></svg>
+            <span>Real Estate Tycoon • 2-8 Players</span>
+          </span>
+          <h2 class="arena-title">MEGACITY MONOPOLY</h2>
+          <p class="arena-desc">High-stakes corporate domination. Purchase city properties, build skyscrapers, run live 8-way auctions, and negotiate deals on the trading desk.</p>
+          <div class="arena-features">
+            <span class="feature-tag">
+              <svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 21h18"/><path d="M6 21V7l8-4v18"/><path d="M14 11h4v10"/></svg>
+              <span>40 Megacity Tiles</span>
+            </span>
+            <span class="feature-tag">
+              <svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+              <span>Live 8-Way Bidding</span>
+            </span>
+            <span class="feature-tag">
+              <svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 17l-5-5a3.5 3.5 0 0 1 5-5l2 2 2-2a3.5 3.5 0 0 1 5 5l-5 5"/><path d="M12 18l-2 2-4-4 2-2"/></svg>
+              <span>Trade Negotiation Desk</span>
+            </span>
+            <span class="feature-tag">
+              <svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="21" x2="21" y2="21"/><line x1="3" y1="10" x2="21" y2="10"/><polyline points="12 3 2 10 22 10 12 3"/><line x1="6" y1="10" x2="6" y2="21"/><line x1="18" y1="10" x2="18" y2="21"/></svg>
+              <span>Mortgage &amp; Building</span>
+            </span>
+          </div>
+        </div>
+        <a href="/monopoly" class="arena-btn btn-monopoly">
+          <span>ENTER MONOPOLY</span>
+          <svg class="btn-arrow-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+        </a>
+      </div>
+    </section>
+
+    <!-- WALL OF FAME (TOP 5 PODIUM) -->
+    <section id="wall-of-fame" class="section-block">
+      <div class="section-header">
+        <div class="section-title-wrap">
+          <h2>
+            <svg class="section-heading-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.45 1-1 1H8v4h8v-4h-1c-.55 0-1-.45-1-1v-2.34"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2z"/></svg>
+            <span>WALL OF FAME (TOP 5 CHAMPIONS)</span>
+          </h2>
+          <p class="section-subtitle">Real-time competitive combatants verified with official tier insignias and badges.</p>
+        </div>
+        <div class="tab-switcher">
+          <button id="tab-ludo" class="tab-btn active" onclick="switchWallOfFameTab('ludo')">
+            <svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.5" cy="8.5" r="1.5" fill="currentColor"/><circle cx="15.5" cy="8.5" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="8.5" cy="15.5" r="1.5" fill="currentColor"/><circle cx="15.5" cy="15.5" r="1.5" fill="currentColor"/></svg>
+            <span>Ludo Grandmasters</span>
+          </button>
+          <button id="tab-monopoly" class="tab-btn" onclick="switchWallOfFameTab('monopoly')">
+            <svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 21h18"/><path d="M6 21V7l8-4v18"/><path d="M14 11h4v10"/></svg>
+            <span>Monopoly Tycoons</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Top 3 Podium Cards -->
+      <div class="podium-container" id="podium-container">
+        <!-- Rendered dynamically via landing.js -->
+      </div>
+
+      <!-- 4th & 5th Place Runner Ups -->
+      <div class="runners-grid" id="runners-container">
+        <!-- Rendered dynamically via landing.js -->
+      </div>
+    </section>
+
+    <!-- BATTLE ANALYTICS (FIXED INTERACTIVE GRAPHS) -->
+    <section id="analytics" class="section-block">
+      <div class="section-header">
+        <div class="section-title-wrap">
+          <h2>
+            <svg class="section-heading-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+            <span>BATTLE ANALYTICS &amp; TIER INTEL</span>
+          </h2>
+          <p class="section-subtitle">Competitive stats, win rate distributions, and player tier telemetry.</p>
+        </div>
+      </div>
+
+      <div class="analytics-grid">
+        <div class="chart-card">
+          <div class="chart-card-title">
+            <svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>
+            <span>Top Champion Dominance &amp; Win Rates</span>
+          </div>
+          <div class="chart-card-desc">Comparative victory ratio and battle score among ranked fighters</div>
+          <div class="chart-wrap">
+            <canvas id="chart-winrates"></canvas>
+          </div>
+        </div>
+
+        <div class="chart-card">
+          <div class="chart-card-title">
+            <svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            <span>Competitor Tier Breakdown</span>
+          </div>
+          <div class="chart-card-desc">Roster distribution from Bronze Cadet to Conqueror Elite</div>
+          <div class="chart-wrap">
+            <canvas id="chart-tiers"></canvas>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- RECENT MATCHES (MATCH INTEL LOGS) -->
+    <section id="matches" class="section-block">
+      <div class="section-header">
+        <div class="section-title-wrap">
+          <h2>
+            <svg class="section-heading-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+            <span>RECENT BATTLES (MATCH INTEL)</span>
+          </h2>
+          <p class="section-subtitle">Every completed conflict documented with participant telemetry. Click View Intel for full match dossier.</p>
+        </div>
+      </div>
+
+      <div class="matches-list" id="matches-list">
+        <div style="text-align: center; color: var(--text-dim); padding: 30px;">Loading battle history...</div>
+      </div>
+    </section>
+
+    <footer class="pubg-footer">
+      <p>&copy; 2026 MULTIPLAYER BATTLE HUB • AAA ESPORTS EDITION • ALL STATS VERIFIED IN SQLITE</p>
+    </footer>
+  </div>
+
+  <!-- MATCH INTEL DOSSIER MODAL -->
+  <div class="modal-backdrop" id="match-modal">
+    <div class="modal-panel">
+      <button class="modal-close-btn" onclick="closeMatchModal()">&times;</button>
+      <div id="match-modal-content">
+        <!-- Injected via JS -->
+      </div>
+    </div>
+  </div>
+
+  <!-- PLAYER PROFILE DOSSIER MODAL -->
+  <div class="modal-backdrop" id="player-modal">
+    <div class="modal-panel">
+      <button class="modal-close-btn" onclick="closePlayerModal()">&times;</button>
+      <div id="player-modal-content">
+        <!-- Injected via JS -->
+      </div>
+    </div>
+  </div>
+
+  <!-- AUDIO SETTINGS MODAL -->
+  <div class="modal-backdrop" id="audio-modal">
+    <div class="modal-panel" style="width: 480px;">
+      <button class="modal-close-btn" onclick="closeAudioModal()">&times;</button>
+      <div style="font-family: var(--font-heading); font-size: 1.5rem; font-weight: 900; color: #0f172a; margin-bottom: 6px; display: flex; align-items: center; gap: 10px;">
+        <svg class="ui-icon" style="color: var(--blue);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span>AUDIO CONTROL CENTER</span>
+      </div>
+      <p style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 24px;">Adjust master and sound effect levels. Saved automatically across all games.</p>
+
+      <div class="volume-slider-group">
+        <div class="volume-slider-header">
+          <span style="display: flex; align-items: center; gap: 6px;">
+            <svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
+            Master Volume
+          </span>
+          <span id="val-master">80%</span>
+        </div>
+        <input type="range" class="volume-slider" id="slider-master" min="0" max="100" value="80" oninput="updateAudioSetting('master', this.value)">
+      </div>
+
+      <div class="volume-slider-group">
+        <div class="volume-slider-header">
+          <span style="display: flex; align-items: center; gap: 6px;">
+            <svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.5" cy="8.5" r="1.5" fill="currentColor"/><circle cx="15.5" cy="15.5" r="1.5" fill="currentColor"/></svg>
+            Dice Rolls &amp; Movement SFX
+          </span>
+          <span id="val-dice">90%</span>
+        </div>
+        <input type="range" class="volume-slider" id="slider-dice" min="0" max="100" value="90" oninput="updateAudioSetting('dice', this.value)">
+      </div>
+
+      <div class="volume-slider-group">
+        <div class="volume-slider-header">
+          <span style="display: flex; align-items: center; gap: 6px;">
+            <svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.45 1-1 1H8v4h8v-4h-1c-.55 0-1-.45-1-1v-2.34"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2z"/></svg>
+            Cash, Fanfares &amp; Victory SFX
+          </span>
+          <span id="val-fanfare">75%</span>
+        </div>
+        <input type="range" class="volume-slider" id="slider-fanfare" min="0" max="100" value="75" oninput="updateAudioSetting('fanfare', this.value)">
+      </div>
+
+      <div style="margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--border-subtle); display: flex; justify-content: space-between; align-items: center;">
+        <span style="font-size: 0.82rem; font-weight: 700;">Mute All Sounds</span>
+        <input type="checkbox" id="check-mute" style="width: 20px; height: 20px; accent-color: var(--cyan); cursor: pointer;" onchange="updateAudioSetting('muted', this.checked)">
+      </div>
+    </div>
+  </div>
+
+  <script src="/audio.js?v=14"></script>
+  <script src="landing.js?v=5"></script>
+</body>
+</html>

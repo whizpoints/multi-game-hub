@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LUDO ROYALE • Tactical Multiplayer Arena</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Rajdhani:wght@600;700;800;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css?v=26">
+  <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+  <script src="/socket.io/socket.io.js"></script>
+</head>
+<body>
+  <!-- DYNAMIC AMBIENT MOVING GLOW BACKGROUND -->
+  <div class="ambient-mesh-glow" aria-hidden="true">
+    <div class="glow-orb orb-1"></div>
+    <div class="glow-orb orb-2"></div>
+    <div class="glow-orb orb-3"></div>
+    <div class="glow-orb orb-4"></div>
+  </div>
+
+  <!-- ═══════════ AUTH SCREEN (FLUTTER GLASSMORPHISM LIGHT THEME) ═══════════ -->
+  <div id="auth-screen" class="screen">
+    <div class="auth-card">
+      <div class="auth-brand-badge">
+        <span class="badge-dot"></span>
+        <svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 17.5L3 6V3h3l11.5 11.5"/><path d="M13 19l6-6"/><path d="M16 16l4 4"/><path d="M19 21l2-2"/><path d="M14.5 6.5L18 3h3v3l-3.5 3.5"/><path d="M5 19l4-4"/></svg>
+        <span>TACTICAL ESPORTS LUDO</span>
+      </div>
+      <h1 class="title">LUDO ROYALE</h1>
+      <p class="subtitle">Select commander profile and enter your 4-digit PIN</p>
+
+      <div class="auth-form">
+        <!-- Account Selector -->
+        <div class="auth-field-group">
+          <label for="player-select" class="auth-field-label">
+            <span>COMMANDER ACCOUNT</span>
+            <span class="auth-field-hint">PROFILE</span>
+          </label>
+          <select id="player-select" class="modern-auth-select">
+            <option value="">-- Select Commander Account --</option>
+            <option value="NEW_PLAYER">+ Create New Commander</option>
+          </select>
+        </div>
+
+        <!-- New Player Name Field -->
+        <div id="player-name-field" class="auth-field-group hidden">
+          <label for="player-name-input" class="auth-field-label">
+            <span>NEW COMMANDER CODENAME</span>
+            <span class="auth-field-hint">USERNAME</span>
+          </label>
+          <input type="text" id="player-name-input" class="modern-auth-input" placeholder="Enter commander name" autocomplete="off" maxlength="20">
+        </div>
+
+        <!-- 4-Digit PIN Field -->
+        <div id="player-pin-field" class="auth-field-group hidden">
+          <label for="player-pin-input" class="auth-field-label">
+            <span>4-DIGIT SECURITY PIN</span>
+            <span class="auth-field-hint">PASSCODE</span>
+          </label>
+          <div class="pin-input-container">
+            <input type="password" id="player-pin-input" class="modern-pin-input" placeholder="••••" inputmode="numeric" maxlength="4" autocomplete="current-password">
+            <div class="pin-dots-wrapper" id="pin-dots-preview">
+              <span class="pin-dot"></span>
+              <span class="pin-dot"></span>
+              <span class="pin-dot"></span>
+              <span class="pin-dot"></span>
+            </div>
+          </div>
+          <div class="pin-subtext">Enter your 4-digit secret PIN (e.g. 1234)</div>
+        </div>
+
+        <!-- Action Buttons -->
+        <div class="auth-buttons">
+          <button id="login-btn" class="btn-modern-login hidden">
+            <span>ENTER ARENA</span>
+            <svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+          </button>
+          <button id="register-btn" class="btn-modern-register hidden">
+            <span>REGISTER &amp; ENTER</span>
+            <svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+          </button>
+        </div>
+
+        <!-- Guest Option -->
+        <div class="auth-field-group" style="margin-top: 16px; text-align: center;">
+          <button id="guest-btn" class="btn-modern-login" style="background: #f8fafc; border: 1px solid #cbd5e1; color: #475569;">
+            <span>Continue as Guest</span>
+          </button>
+          <span style="display:block; margin-top: 6px; font-size: 0.72rem; color: #64748b;">No PIN needed — guests appear as "Guest" in lobby</span>
+        </div>
+      </div>
+
+      <!-- Forced PIN reset after security upgrade -->
+      <div id="reset-pin-section" class="auth-form hidden">
+        <div class="auth-field-group">
+          <label class="auth-field-label">
+            <span>SECURITY UPGRADE REQUIRED</span>
+            <span class="auth-field-hint">NEW PIN</span>
+          </label>
+          <p class="pin-subtext" style="margin: 4px 0 12px;">
+            Commander <strong id="reset-name-display"></strong> must create a new 4-digit PIN before entering the arena.
+          </p>
+          <input type="hidden" id="reset-token">
+          <div class="pin-input-container">
+            <input type="password" id="reset-pin-input" class="modern-pin-input" placeholder="••••" inputmode="numeric" maxlength="4" autocomplete="new-password">
+            <div class="pin-dots-wrapper" id="reset-pin-dots">
+              <span class="pin-dot"></span><span class="pin-dot"></span><span class="pin-dot"></span><span class="pin-dot"></span>
+            </div>
+          </div>
+        </div>
+        <div class="auth-buttons">
+          <button id="reset-pin-btn" class="btn-modern-login">
+            <span>SET NEW PIN &amp; ENTER</span>
+          </button>
+          <button id="reset-cancel-btn" class="btn-modern-register" style="background: #e2e8f0; color: #334155;">
+            <span>CANCEL</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Quick Stats Row -->
+      <div id="auth-stats" class="auth-stats-card hidden">
+        <div class="stat"><span class="stat-val" id="stat-wins">0</span><span class="stat-label">Total Wins</span></div>
+        <div style="width: 1px; background: #e2e8f0;"></div>
+        <div class="stat"><span class="stat-val" id="stat-games">0</span><span class="stat-label">Matches</span></div>
+      </div>
+
+      <!-- Dedicated Hall of Fame & Leaderboard Link -->
+      <a href="/#wall-of-fame" id="toggle-leaderboard-btn" class="btn-auth-hall-of-fame" title="View Grandmaster Hall of Fame">
+        <svg class="ui-icon-sm" style="color: #d97706;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.45 1-1 1H8v4h8v-4h-1c-.55 0-1-.45-1-1v-2.34"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2z"/></svg>
+        <span>Hall of Fame &amp; Leaderboard</span>
+        <svg class="ui-icon-xs" style="margin-left: 2px; opacity: 0.7;" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/></svg>
+      </a>
+    </div>
+  </div>
+
+  <!-- ═══════════ LOBBY SCREEN (PUBG ESPORTS SQUAD BRIEFING) ═══════════ -->
+  <div id="lobby-screen" class="screen hidden">
+    <div class="lobby-container">
+      <div class="pubg-lobby-header">
+        <div class="pubg-title-row">
+          <span class="pubg-tag">
+            <svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 17.5L3 6V3h3l11.5 11.5"/><path d="M13 19l6-6"/><path d="M16 16l4 4"/><path d="M19 21l2-2"/><path d="M14.5 6.5L18 3h3v3l-3.5 3.5"/><path d="M5 19l4-4"/></svg>
+            TACTICAL SQUAD BRIEFING • 4 COMBATANTS
+          </span>
+          <h2 class="pubg-lobby-title">LUDO ROYALE SQUAD ARENA</h2>
+        </div>
+        <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+          <div class="pubg-share-pill">
+            <span class="lan-pulse-dot"></span>
+            <span>
+              <svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><circle cx="12" cy="20" r="1"/></svg>
+              <strong>Wi-Fi Link:</strong>
+            </span>
+            <input type="text" id="share-url" readonly>
+            <button id="copy-link-btn" class="pubg-copy-btn">Copy</button>
+          </div>
+          <button id="logout-all-btn" class="pubg-logout-btn" title="Log out from every device" style="background: rgba(239,68,68,0.14); border-color: rgba(239,68,68,0.35);">
+            <svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8"/><path d="M18 8v6a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V8"/><path d="M10 21h4"/><path d="M3 3l18 18"/></svg>
+            <span>Log Out All Devices</span>
+          </button>
+          <button id="switch-account-btn" class="pubg-logout-btn" title="Log out of this device">
+            <svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            <span>Log Out This Device</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- PUBG 4-OPERATIVE SQUAD GRID -->
+      <div id="lobby-players" class="pubg-squad-grid"></div>
+
+      <!-- MISSION PARAMETERS -->
+      <div id="host-settings" class="hidden mt mission-params-card">
+        <div class="mission-params-header">
+          <svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>TACTICAL MISSION PARAMETERS</span>
+        </div>
+        <div style="display: flex; gap: 24px; flex-wrap: wrap; align-items: center;">
+          <div style="flex: 1; min-width: 200px;">
+            <label style="display:flex; justify-content:space-between; margin-bottom: 6px; font-weight: 700; font-size: 0.85rem; color: #334155;">
+              <span>Pawns per Combatant:</span>
+              <strong id="token-count-display" style="color: #0284c7; font-size: 1rem;">4</strong>
+            </label>
+            <input type="range" id="token-count-slider" min="1" max="6" value="4" class="custom-track-slider">
+          </div>
+          <div style="flex: 1; min-width: 200px;">
+            <label style="display:flex; align-items:center; gap:10px; font-weight: 700; font-size: 0.85rem; color: #334155; cursor: pointer;">
+              <input type="checkbox" id="block-rule-toggle" checked style="width: 18px; height: 18px; cursor: pointer; accent-color: #0284c7;">
+              <span>Blockade Rule <small style="color: #64748b;">(2 tokens form block)</small></span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <!-- LOBBY ACTIONS & DEPLOY BUTTON -->
+      <div class="lobby-actions mt">
+        <div style="display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; width: 100%;">
+          <button id="add-local-btn" class="pubg-slot-btn btn-add-local hidden" style="width: auto; padding: 10px 22px;">
+            <svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            <span>Add Local Player</span>
+          </button>
+          <button id="add-bot-btn" class="pubg-slot-btn btn-add-bot hidden" style="width: auto; padding: 10px 22px;">
+            <svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="3" y="11" width="18" height="10" rx="2"/><circle cx="12" cy="5" r="2"/><path d="M12 7v4"/><line x1="8" y1="16" x2="8" y2="16.01"/><line x1="16" y1="16" x2="16" y2="16.01"/></svg>
+            <span>Deploy Tactical AI</span>
+          </button>
+        </div>
+        <p id="waiting-text" class="muted" style="font-family: 'Rajdhani', sans-serif; font-size: 1rem; font-weight: 700; letter-spacing: 1px;">WAITING FOR SQUAD TO FORM…</p>
+        <button id="start-btn" class="pubg-deploy-btn hidden">
+          <span>DEPLOY TO ARENA</span>
+          <svg class="deploy-swords-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M14.5 17.5L3 6V3h3l11.5 11.5"/><path d="M13 19l6-6"/><path d="M16 16l4 4"/><path d="M19 21l2-2"/><path d="M14.5 6.5L18 3h3v3l-3.5 3.5"/><path d="M5 19l4-4"/></svg>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════ GAME SCREEN ═══════════ -->
+  <div id="game-screen" class="screen hidden">
+    <div class="top-bar">
+      <div id="turn-info" class="turn-indicator">
+        <span class="color-badge"></span>
+        <span class="turn-text">Waiting…</span>
+      </div>
+    </div>
+
+    <div class="game-layout">
+      <!-- Board -->
+      <div class="board-panel">
+        <div id="board-wrapper">
+          <svg id="ludo-board" viewBox="0 0 900 900" xmlns="http://www.w3.org/2000/svg"></svg>
+        </div>
+      </div>
+
+      <!-- Controls -->
+      <div class="controls-panel">
+        
+        <!-- Players list with mini-dice inside -->
+        <div id="player-status-cards" class="status-cards-container">
+          <!-- Populated dynamically in client.js -->
+        </div>
+
+        <div id="token-choices" class="hidden">
+          <p class="section-heading">Select Token to Move</p>
+          <div class="token-buttons" id="dynamic-token-buttons">
+            <!-- Populated dynamically -->
+          </div>
+        </div>
+
+        <div class="game-actions" style="display: flex; gap: 10px; justify-content: center; align-items: center; margin-top: 15px; flex-wrap: wrap;">
+          <button id="fullscreen-btn" class="btn ghost small">
+            <svg class="ui-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+            <span>Fullscreen</span>
+          </button>
+          <button id="restart-btn" class="btn ghost small">Propose Restart</button>
+          <button id="force-restart-btn" class="btn ghost small hidden" style="color: var(--primary); border-color: rgba(138,43,226,0.3);">Force Restart</button>
+          <button id="force-end-btn" class="btn ghost small hidden" style="color: var(--yellow); border-color: rgba(255,165,2,0.3);">Fast End Game</button>
+          <p id="restart-status" class="muted small"></p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══════════ PAUSE OVERLAY ═══════════ -->
+  <div id="pause-overlay" class="overlay hidden">
+    <div class="overlay-content">
+      <div class="spinner"></div>
+      <h2>Game Paused</h2>
+      <p id="pause-reason">A player disconnected. Waiting for reconnect…</p>
+    </div>
+  </div>
+
+  <script src="audio.js?v=11"></script>
+  <script src="client.js?v=26"></script>
+</body>
+</html>

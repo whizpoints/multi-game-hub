@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <base href="/monopoly/">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Megacity Monopoly • Tactical Arena</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Rajdhani:wght@600;700;800;900&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/monopoly/style.css?v=20">
+</head>
+<body>
+    <div class="bg-mesh">
+        <div class="orb orb-1"></div>
+        <div class="orb orb-2"></div>
+        <div class="orb orb-3"></div>
+    </div>
+    
+    <div class="layout-container">
+        
+        <!-- Fullscreen Button -->
+        <button id="fullscreen-btn" class="glass-icon-btn" title="Toggle Fullscreen (F)">⛶</button>
+        <!-- Left Sidebar: Players and Chat -->
+        <div class="sidebar left-sidebar">
+            <div class="glass-panel" style="flex: 1; display: flex; flex-direction: column;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                    <h3 class="panel-title" style="margin-bottom: 0;">Players</h3>
+                    <button id="logout-btn" class="glass-btn" style="padding: 4px 10px; font-size: 0.72rem; background: rgba(239,68,68,0.1); color: #ef4444; border: 1px solid rgba(239,68,68,0.25); border-radius: 8px; cursor: pointer; font-weight: 700;">🚪 Log Out</button>
+                </div>
+                <div id="sidebar-action-bar" style="display: flex; gap: 6px; margin-bottom: 8px;">
+                    <button id="open-trade-btn" class="glass-btn open-trade-btn" style="flex: 1; padding: 8px 10px; font-size: 0.8rem; background: linear-gradient(135deg, #2563eb, #1d4ed8); color: white; display: flex; align-items: center; justify-content: center; gap: 4px; font-weight: 800; border-radius: 8px; border: 1px solid #3b82f6; cursor: pointer;">
+                        <span>🤝</span> <span>Trade</span>
+                    </button>
+                    <button id="quit-lobby-btn" class="glass-btn quit-lobby-btn" style="flex: 1; padding: 8px 10px; font-size: 0.8rem; background: rgba(239,68,68,0.12); color: #dc2626; border: 1px solid rgba(239,68,68,0.3); font-weight: 800; border-radius: 8px; display: flex; align-items: center; justify-content: center; gap: 4px; cursor: pointer;">
+                        <span>🚪</span> <span>To Lobby</span>
+                    </button>
+                </div>
+                <div id="players-list" style="display: flex; flex-direction: column; gap: 5px; overflow-y: auto; max-height: calc(100vh - 360px);">
+                    <!-- Player cards go here -->
+                </div>
+                <div id="host-controls" class="hidden" style="margin-top: 10px; display: flex; flex-direction: column; gap: 8px;">
+                    <div style="display: flex; gap: 6px;">
+                        <button id="add-bot-btn" class="glass-btn" style="flex: 1; padding: 10px 8px; font-size: 0.82rem; font-weight: 800; background: linear-gradient(135deg, #7c3aed, #6d28d9); color: #ffffff; border: 1px solid #a78bfa; border-radius: 8px; box-shadow: 0 4px 12px rgba(124, 58, 237, 0.35); cursor: pointer;">+ Add Bot 🤖</button>
+                        <button id="add-2-bots-btn" class="glass-btn" style="flex: 1; padding: 10px 8px; font-size: 0.82rem; font-weight: 800; background: linear-gradient(135deg, #8b5cf6, #7c3aed); color: #ffffff; border: 1px solid #c4b5fd; border-radius: 8px; box-shadow: 0 4px 12px rgba(139, 92, 246, 0.35); cursor: pointer;">+ 2 Bots</button>
+                    </div>
+                    <button id="add-local-btn" class="glass-btn" style="padding: 10px; font-size: 0.85rem; font-weight: 800; background: linear-gradient(135deg, #0284c7, #0369a1); color: #ffffff; border: 1px solid #38bdf8; border-radius: 8px; box-shadow: 0 4px 12px rgba(2, 132, 199, 0.35); cursor: pointer;">+ Add Local Player</button>
+                    <button id="start-game-btn" class="glass-btn" style="padding: 12px; font-size: 1rem; margin-top: 4px; font-weight: 900; background: linear-gradient(135deg, #10b981, #059669); color: #ffffff; border: none; border-radius: 10px; box-shadow: 0 6px 18px rgba(16, 185, 129, 0.45); cursor: pointer;">START GAME ⚔️</button>
+                </div>
+                <div id="lobby-network-card" style="margin-top: 10px; padding: 10px; background: rgba(0,0,0,0.03); border: 1px solid #e2e8f0; border-radius: 10px;">
+                    <div style="font-size: 0.72rem; font-weight: 800; color: #475569; margin-bottom: 5px; text-transform: uppercase;">🌐 Wi-Fi / IP Address Invite:</div>
+                    <div style="display: flex; gap: 6px;">
+                        <input type="text" id="monopoly-share-url" readonly style="flex: 1; padding: 5px 8px; font-size: 0.75rem; border-radius: 8px; border: 1px solid #cbd5e1; background: #fff; color: #0f172a; width: 100%;">
+                        <button id="copy-monopoly-link-btn" class="glass-btn" style="padding: 5px 10px; font-size: 0.72rem; border-radius: 8px;">Copy</button>
+                    </div>
+                    <div id="monopoly-ip-hint" style="font-size: 0.68rem; color: #64748b; margin-top: 4px;">Join from phone or PC on the same Wi-Fi</div>
+                </div>
+            </div>
+
+            <div class="glass-panel" style="flex: 1; display: flex; flex-direction: column; min-height: 150px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                    <h3 class="panel-title" style="margin-bottom: 0; font-size: 0.95rem;">Action Log</h3>
+                    <span id="log-count" style="font-size: 0.65rem; color: #94a3b8; font-weight: 600;">Events</span>
+                </div>
+                <div id="action-log" style="flex: 1; max-height: 200px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; font-size: 0.72rem; line-height: 1.35;"></div>
+            </div>
+        </div>
+
+        
+        <!-- MULTI-BIDDER LIVE AUCTION OVERLAY (SUPPORTS UP TO 8 LARGE BID CARDS + DEDICATED TITLE DEED CARD) -->
+        <div id="auction-overlay" class="hidden" style="position: fixed; inset: 0; background: rgba(15, 23, 42, 0.65); z-index: 1050; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #0f172a; padding: 14px; backdrop-filter: blur(12px);">
+            <div style="background: rgba(255, 255, 255, 0.98); backdrop-filter: blur(25px); -webkit-backdrop-filter: blur(25px); padding: 22px 28px; border-radius: 24px; width: 1540px; max-width: 98vw; max-height: 96vh; text-align: center; box-shadow: 0 25px 60px rgba(15, 23, 42, 0.22), 0 0 35px rgba(2, 132, 199, 0.15); border: 2px solid rgba(255, 255, 255, 0.98); display: flex; flex-direction: column; gap: 14px; color: #0f172a; overflow-y: auto; box-sizing: border-box;">
+                
+                <!-- TOP BAR: PROPERTY + BID + TIMER -->
+                <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #e2e8f0; padding-bottom: 12px; flex-wrap: wrap; gap: 12px;">
+                    <div style="text-align: left; display: flex; align-items: center; gap: 12px;">
+                        <div id="auction-color-bar" style="width: 10px; height: 42px; border-radius: 6px; background: #3b82f6;"></div>
+                        <div>
+                            <span style="font-size: 0.72rem; letter-spacing: 2px; color: #0284c7; font-weight: 900; text-transform: uppercase;">⚔️ TACTICAL LIVE AUCTION</span>
+                            <h2 id="auction-property" style="font-size: 1.55rem; font-weight: 900; color: #0f172a; margin: 0; line-height: 1.2;">PROPERTY</h2>
+                        </div>
+                    </div>
+
+                    <!-- LEADER BADGE & TIMER -->
+                    <div style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap;">
+                        <div style="background: #f8fafc; padding: 6px 16px; border-radius: 12px; border: 1.5px solid #e2e8f0; text-align: left; display: flex; align-items: center; gap: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.03);">
+                            <span style="font-size: 0.68rem; color: #64748b; font-weight: 900; text-transform: uppercase; letter-spacing: 0.5px;">👑 HIGHEST BIDDER:</span>
+                            <div id="auction-leader" style="font-size: 0.95rem; font-weight: 900; color: #0f172a; display: inline-flex; align-items: center; gap: 8px;">NONE</div>
+                        </div>
+                        <div id="auction-timer" style="font-size: 0.95rem; font-weight: 900; color: #dc2626; background: #fee2e2; border: 1.5px solid #f87171; padding: 7px 18px; border-radius: 12px; letter-spacing: 0.5px;">
+                            15s REMAINING
+                        </div>
+                    </div>
+
+                    <!-- CURRENT HIGH BID -->
+                    <div style="text-align: right; display: flex; align-items: baseline; gap: 10px; background: #f0fdf4; border: 1.5px solid #86efac; padding: 6px 18px; border-radius: 14px;">
+                        <span style="font-size: 0.75rem; color: #15803d; font-weight: 900; text-transform: uppercase; letter-spacing: 1px;">CURRENT BID:</span>
+                        <div id="auction-bid" style="font-size: 2.1rem; font-weight: 900; color: #16a34a; line-height: 1;">$10</div>
+                    </div>
+                </div>
+
+                <!-- MAIN AUCTION STAGE: THE LARGER TITLE DEED CARD + UP TO 8 EQUAL, LARGE BIDDING CARDS -->
+                <div class="auction-stage-layout" style="display: flex; gap: 18px; align-items: stretch; justify-content: center; flex: 1; min-height: 0;">
+                    <!-- THE LARGER ONE: DEDICATED PROPERTY TITLE DEED CARD -->
+                    <div id="auction-deed-card" class="auction-deed-card">
+                        <!-- Populated by renderAuctionDeedCard() -->
+                    </div>
+
+                    <!-- DYNAMIC CONTAINER OF EQUAL, LARGE BIDDER CARDS (UP TO 8 PLAYERS) -->
+                    <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; align-items: center;">
+                        <div id="auction-players-grid" class="auction-players-container">
+                            <!-- Injected dynamically via JS with custom bid buttons per player -->
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Bot Status & Activity Log -->
+                <div id="auction-bot-status" style="font-size: 0.78rem; color: #475569; background: #f1f5f9; border: 1.5px solid #e2e8f0; padding: 7px 14px; border-radius: 10px; text-align: center; font-weight: 800;">
+                    🤖 Automated AI bots bid in real time in the background
+                </div>
+            </div>
+        </div>
+
+        <!-- PUBG MEGACITY SQUAD READY ROOM OVERLAY (ACTIVE DURING LOBBY PHASE) -->
+        <div id="monopoly-pubg-lobby-overlay" class="hidden" style="position: fixed; inset: 0; background: rgba(15, 23, 42, 0.45); z-index: 1050; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #0f172a; padding: 20px; backdrop-filter: blur(12px);">
+            <div style="background: rgba(255, 255, 255, 0.95); backdrop-filter: blur(25px); -webkit-backdrop-filter: blur(25px); border: 1.5px solid rgba(255, 255, 255, 0.98); border-radius: 24px; width: 1050px; max-width: 96vw; max-height: 94vh; overflow-y: auto; box-shadow: 0 25px 60px rgba(15, 23, 42, 0.18), 0 0 35px rgba(2, 132, 199, 0.12); padding: 26px 30px; display: flex; flex-direction: column; gap: 18px; color: #0f172a;">
+                
+                <!-- HEADER -->
+                <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1.5px solid #e2e8f0; padding-bottom: 16px; flex-wrap: wrap; gap: 12px;">
+                    <div>
+                        <div style="font-family: 'Rajdhani', sans-serif; font-size: 0.75rem; font-weight: 800; letter-spacing: 2px; color: #0284c7; text-transform: uppercase;">⚔️ PUBG TACTICAL READY ROOM • MEGACITY ARENA</div>
+                        <h2 style="font-family: 'Rajdhani', sans-serif; font-size: 1.9rem; font-weight: 900; letter-spacing: 1.5px; color: #0f172a; margin: 2px 0 0; text-transform: uppercase;">SQUAD FORMATION BRIEFING</h2>
+                    </div>
+                    <div style="display: flex; align-items: center; gap: 8px; background: #f8fafc; border: 1.5px solid #cbd5e1; padding: 6px 14px; border-radius: 999px; box-shadow: 0 2px 8px rgba(0,0,0,0.04);">
+                        <span style="font-size: 0.78rem; color: #475569;">📡 <strong>Wi-Fi Link:</strong></span>
+                        <input type="text" id="monopoly-lobby-share-input" readonly style="background: transparent; border: none; color: #0284c7; font-family: monospace; font-size: 0.8rem; font-weight: 700; outline: none; width: 190px;">
+                        <button id="monopoly-lobby-copy-btn" class="glass-btn" style="padding: 3px 10px; font-size: 0.72rem; border-radius: 999px; background: #e0f2fe; border: 1px solid #38bdf8; color: #0284c7; font-weight: 800;">Copy</button>
+                    </div>
+                </div>
+
+                <!-- 8-OPERATIVE SQUAD GRID -->
+                <div>
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                        <span style="font-family: 'Rajdhani', sans-serif; font-size: 0.82rem; font-weight: 800; color: #64748b; letter-spacing: 1.5px; text-transform: uppercase;">
+                            OPERATIVES ASSEMBLED (<span id="monopoly-lobby-player-count">1</span> / 8)
+                        </span>
+                        <span style="font-size: 0.72rem; color: #16a34a; font-weight: 800;">● SQUAD LINK STABLE</span>
+                    </div>
+                    <div id="monopoly-pubg-squad-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px;">
+                        <!-- Injected dynamically via JS with full PUBG Operative Cards & Empty Slots -->
+                    </div>
+                </div>
+
+                <!-- BOTTOM COMMAND CONSOLE -->
+                <div style="display: flex; justify-content: space-between; align-items: center; border-top: 1.5px solid #e2e8f0; padding-top: 16px; flex-wrap: wrap; gap: 12px;">
+                    <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                        <button id="lobby-modal-add-bot" class="glass-btn" style="padding: 10px 16px; font-size: 0.85rem; font-weight: 800; background: linear-gradient(135deg, #7c3aed, #6d28d9); border: 1px solid #a78bfa; color: #fff; border-radius: 10px; box-shadow: 0 4px 14px rgba(124, 58, 237, 0.3); cursor: pointer;">+ Add Bot 🤖</button>
+                        <button id="lobby-modal-add-2-bots" class="glass-btn" style="padding: 10px 16px; font-size: 0.85rem; font-weight: 800; background: linear-gradient(135deg, #8b5cf6, #7c3aed); border: 1px solid #c4b5fd; color: #fff; border-radius: 10px; box-shadow: 0 4px 14px rgba(139, 92, 246, 0.3); cursor: pointer;">+ 2 Bots</button>
+                        <button id="lobby-modal-add-local" class="glass-btn" style="padding: 10px 16px; font-size: 0.85rem; font-weight: 800; background: linear-gradient(135deg, #0284c7, #0369a1); border: 1px solid #38bdf8; color: #fff; border-radius: 10px; box-shadow: 0 4px 14px rgba(2, 132, 199, 0.3); cursor: pointer;">+ Add Local Player</button>
+                    </div>
+
+                    <div id="monopoly-lobby-deploy-container" style="flex: 1; max-width: 380px; text-align: right;">
+                        <button id="monopoly-deploy-btn" style="width: 100%; font-family: 'Rajdhani', sans-serif; font-size: 1.25rem; font-weight: 900; letter-spacing: 2px; text-transform: uppercase; background: linear-gradient(135deg, #10b981, #059669); color: #fff; border: none; padding: 14px 28px; border-radius: 12px; cursor: pointer; box-shadow: 0 6px 20px rgba(16, 185, 129, 0.45); transition: all 0.25s;">
+                            DEPLOY SQUAD (START) ⚔️
+                        </button>
+                        <div id="monopoly-lobby-waiting-msg" style="display: none; font-family: 'Rajdhani', sans-serif; font-weight: 800; font-size: 0.95rem; color: #d97706; letter-spacing: 1px;">
+                            ⏳ WAITING FOR SQUAD LEADER TO DEPLOY...
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+
+        <!-- Center: The Board -->
+        <div class="board-wrapper">
+            <div class="board" id="board">
+                <!-- Tiles injected via JS -->
+                
+                                <div class="center-hub">
+                    <div class="decks">
+                        <div class="deck chance-deck">
+                            <div class="deck-icon"><svg viewBox="0 0 24 24" width="48" height="48" fill="none" stroke="#ef4444" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg></div>
+                            <div>CHANCE</div>
+                        </div>
+                        <div class="dice-arena">
+                            <div id="turn-indicator" class="turn-indicator-badge">
+                                WAITING FOR PLAYERS...
+                            </div>
+                            <div class="dice-container" style="display: flex; gap: 30px; margin-bottom: 20px;">
+                                <div class="dice-scene">
+                                    <div id="die1" class="dice-cube">
+                                        <div class="dice-face face-1"><span class="pip p-c"></span></div>
+                                        <div class="dice-face face-2"><span class="pip p-tl"></span><span class="pip p-br"></span></div>
+                                        <div class="dice-face face-3"><span class="pip p-tl"></span><span class="pip p-c"></span><span class="pip p-br"></span></div>
+                                        <div class="dice-face face-4"><span class="pip p-tl"></span><span class="pip p-tr"></span><span class="pip p-bl"></span><span class="pip p-br"></span></div>
+                                        <div class="dice-face face-5"><span class="pip p-tl"></span><span class="pip p-tr"></span><span class="pip p-c"></span><span class="pip p-bl"></span><span class="pip p-br"></span></div>
+                                        <div class="dice-face face-6"><span class="pip p-tl"></span><span class="pip p-tr"></span><span class="pip p-ml"></span><span class="pip p-mr"></span><span class="pip p-bl"></span><span class="pip p-br"></span></div>
+                                    </div>
+                                </div>
+                                <div class="dice-scene">
+                                    <div id="die2" class="dice-cube">
+                                        <div class="dice-face face-1"><span class="pip p-c"></span></div>
+                                        <div class="dice-face face-2"><span class="pip p-tl"></span><span class="pip p-br"></span></div>
+                                        <div class="dice-face face-3"><span class="pip p-tl"></span><span class="pip p-c"></span><span class="pip p-br"></span></div>
+                                        <div class="dice-face face-4"><span class="pip p-tl"></span><span class="pip p-tr"></span><span class="pip p-bl"></span><span class="pip p-br"></span></div>
+                                        <div class="dice-face face-5"><span class="pip p-tl"></span><span class="pip p-tr"></span><span class="pip p-c"></span><span class="pip p-bl"></span><span class="pip p-br"></span></div>
+                                        <div class="dice-face face-6"><span class="pip p-tl"></span><span class="pip p-tr"></span><span class="pip p-ml"></span><span class="pip p-mr"></span><span class="pip p-bl"></span><span class="pip p-br"></span></div>
+                                    </div>
+                                </div>
+                            </div>
+                            <button id="roll-btn" class="glass-btn glow-primary" style="width: 100%;">ROLL DICE</button>
+                            <div id="jail-actions-container" style="display: none; width: 100%; gap: 8px; margin-top: 6px;">
+                                <button id="pay-jail-btn" class="jail-action-btn jail-btn-pay" style="flex: 1;">💵 Pay $50 Fine</button>
+                                <button id="use-jail-card-btn" class="jail-action-btn jail-btn-card" style="flex: 1; display: none;">🎴 Use Card</button>
+                            </div>
+                            <!-- Pending Purchase Banner in Center Arena -->
+                            <div id="pending-buy-bar" style="display: none; width: 100%; flex-direction: column; gap: 6px; margin-top: 6px; background: rgba(255,255,255,0.95); padding: 8px 10px; border-radius: 8px; border: 1.5px solid #3b82f6; box-shadow: 0 4px 12px rgba(0,0,0,0.12);">
+                                <div id="pending-buy-info" style="font-size: 0.78rem; font-weight: 800; color: #1e293b; text-align: center; line-height: 1.2;">Pending Purchase</div>
+                                <div style="display: flex; gap: 6px; width: 100%;">
+                                    <button id="pending-btn-buy" class="prop-action-btn buy-btn" style="flex: 1; padding: 7px 4px; font-size: 0.72rem; font-weight: 800;">BUY PROPERTY</button>
+                                    <button id="pending-btn-pass" class="prop-action-btn pass-btn" style="flex: 1; padding: 7px 4px; font-size: 0.72rem; font-weight: 800;">PASS TO AUCTION</button>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="deck chest-deck">
+                            <div class="deck-icon"><svg viewBox="0 0 24 24" width="48" height="48" fill="none" stroke="#3b82f6" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="4" rx="1"></rect><path d="M12 8v13"></path><path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7"></path><path d="M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5"></path></svg></div>
+                            <div>COMMUNITY</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+        
+        <!-- Right Sidebar: Bank, Property Details & Drawn Cards -->
+        <div class="sidebar right-sidebar">
+            <!-- CENTRAL BANK PANEL (COMPACT, WITH LIVE PROPERTIES COUNTER & TRANSACTION TICKER) -->
+            <div class="glass-panel bank-panel" id="bank-panel">
+                <div style="display: flex; justify-content: space-between; align-items: center;">
+                    <div style="display: flex; align-items: center; gap: 6px;">
+                        <span style="font-size: 1.15rem;">🏦</span>
+                        <span style="font-size: 0.85rem; font-weight: 900; color: #0f172a; letter-spacing: 0.5px;">CENTRAL BANK</span>
+                    </div>
+                    <span id="bank-reserve-badge" style="font-size: 0.68rem; font-weight: 900; padding: 2px 8px; border-radius: 999px; background: #fee2e2; color: #b91c1c; border: 1px solid #fca5a5;">
+                        🔒 28 Left
+                    </span>
+                </div>
+
+                <div style="display: flex; justify-content: space-between; align-items: baseline; margin-top: 3px;">
+                    <span style="font-size: 0.72rem; font-weight: 800; color: #475569;">Bank Inventory:</span>
+                    <strong id="bank-unsold-counter" style="font-size: 0.82rem; font-weight: 900; color: #0f172a;">28 / 28 with Bank</strong>
+                </div>
+
+                <div style="width: 100%; height: 6px; background: #e2e8f0; border-radius: 999px; overflow: hidden; margin: 3px 0 5px 0;">
+                    <div id="bank-unsold-bar" style="width: 0%; height: 100%; background: linear-gradient(90deg, #0284c7, #10b981); border-radius: 999px; transition: width 0.4s ease;"></div>
+                </div>
+
+                <div id="bank-tx-ticker" style="font-size: 0.68rem; font-weight: 700; color: #64748b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: #f8fafc; padding: 3px 8px; border-radius: 6px; border: 1px solid #e2e8f0; text-align: center;">
+                    🔒 Trade Locked until Bank inventory is 0
+                </div>
+            </div>
+
+            <div class="glass-panel property-card-panel" id="property-card-panel">
+                <div class="placeholder-text">Hover or click a property to view details</div>
+                
+                <div id="property-details" class="hidden">
+                    <div class="pc-header" id="pc-header">
+                        <span id="pc-name">Property Name</span>
+                        <div id="pc-owner-tag" style="font-size: 0.7rem; font-weight: 600; text-transform: none; margin-top: 2px; opacity: 0.9;">Unowned</div>
+                    </div>
+                    <div class="pc-body">
+                        <div class="pc-row"><span class="pc-label">Buy Price:</span> <span class="pc-val" id="pc-price"></span></div>
+                        <div class="pc-row" id="pc-row-base"><span class="pc-label">Base Rent:</span> <span class="pc-val" id="pc-rent"></span></div>
+                        
+                        <div id="pc-houses-container">
+                            <hr class="pc-hr">
+                            <div class="pc-row" id="pc-row-h1"><span class="pc-label pc-sub">With 1 House:</span> <span class="pc-val" id="pc-h1"></span></div>
+                            <div class="pc-row" id="pc-row-h2"><span class="pc-label pc-sub">With 2 Houses:</span> <span class="pc-val" id="pc-h2"></span></div>
+                            <div class="pc-row" id="pc-row-h3"><span class="pc-label pc-sub">With 3 Houses:</span> <span class="pc-val" id="pc-h3"></span></div>
+                            <div class="pc-row" id="pc-row-h4"><span class="pc-label pc-sub">With 4 Houses:</span> <span class="pc-val" id="pc-h4"></span></div>
+                            <div class="pc-row highlight-hotel" id="pc-row-hotel"><span class="pc-label">With Hotel:</span> <span class="pc-val" id="pc-hotel"></span></div>
+                        </div>
+
+                        <hr class="pc-hr">
+                        <div class="pc-row"><span class="pc-label">House Cost:</span> <span class="pc-val" id="pc-house-cost"></span></div>
+                        <div class="pc-row"><span class="pc-label">Mortgage Val:</span> <span class="pc-val" id="pc-mortgage"></span></div>
+                        <div class="pc-row"><span class="pc-label">Unmortgage:</span> <span class="pc-val" id="pc-unmortgage"></span></div>
+
+                        <!-- Compact On-Card Action Buttons -->
+                        <div id="pc-actions" style="margin-top: 6px;">
+                            <!-- Buy Group (Active when landing on unowned property - NO POPUPS!) -->
+                            <div id="pc-buy-group" style="display: none; flex-direction: column; gap: 4px;">
+                                <button id="pc-btn-buy" class="prop-action-btn buy-btn">BUY PROPERTY ($<span id="pc-buy-price">0</span>)</button>
+                                <button id="pc-btn-pass" class="prop-action-btn pass-btn">PASS TO AUCTION</button>
+                            </div>
+                            <!-- Owner Group (Active for building/mortgaging) -->
+                            <div id="pc-owner-group" style="display: flex; gap: 4px; flex-wrap: wrap;">
+                                <button id="buy-house-btn" class="prop-action-btn upgrade-btn" style="display: none;">UPGRADE</button>
+                                <button id="sell-house-btn" class="prop-action-btn sell-btn" style="display: none;">SELL</button>
+                                <button id="mortgage-btn" class="prop-action-btn mortgage-btn" style="display: none;">MORTGAGE</button>
+                                <button id="unmortgage-btn" class="prop-action-btn unmortgage-btn" style="display: none;">UNMORTGAGE</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Drawn Chance / Community Card display (Right Sidebar below Deed Card) -->
+            <div class="glass-panel drawn-card-panel" style="padding: 10px; min-height: 120px;">
+                <div class="drawn-card-placeholder">
+                    <span style="font-size: 1.3rem; opacity: 0.7;">🃏</span>
+                    <div style="font-size: 0.72rem; font-weight: 700; color: #64748b; margin-top: 4px;">Chance & Community Chest cards will appear here</div>
+                </div>
+                <div class="monopoly-drawn-card active-drawn-card hidden">
+                    <div class="drawn-card-top">
+                        <div class="drawn-card-badge">CHANCE</div>
+                        <div class="drawn-card-player">Player</div>
+                    </div>
+                    <div class="drawn-card-content">
+                        <div class="drawn-card-icon">❓</div>
+                        <div class="drawn-card-title">Card Title</div>
+                        <div class="drawn-card-text">Card Text</div>
+                        <div class="drawn-card-subtext">Card Subtext</div>
+                        <div style="font-size: 0.62rem; color: #94a3b8; margin-top: 2px; font-weight: 600;">Active until next card is pulled</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+    <!-- TRADE / NEGOTIATION MODAL -->
+    <div id="trade-overlay" class="hidden" style="position: fixed; inset: 0; background: rgba(15, 23, 42, 0.85); z-index: 1100; display: flex; align-items: center; justify-content: center; backdrop-filter: blur(8px); padding: 15px;">
+        <div class="glass-panel" style="background: #ffffff; border-radius: 18px; width: 680px; max-width: 95vw; max-height: 90vh; overflow-y: auto; padding: 24px; box-shadow: 0 20px 40px rgba(0,0,0,0.3); border: 1px solid #cbd5e1; display: flex; flex-direction: column; gap: 16px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #e2e8f0; padding-bottom: 12px;">
+                <div>
+                    <h2 style="font-size: 1.3rem; font-weight: 900; color: #0f172a; margin: 0; display: flex; align-items: center; gap: 8px;">
+                        <span>🤝</span> <span>Property Trade & Negotiation</span>
+                    </h2>
+                    <div style="font-size: 0.75rem; color: #64748b; margin-top: 2px;">Negotiate exchanges of properties and cash to complete monopolies!</div>
+                </div>
+                <button id="close-trade-btn" style="background: transparent; border: none; font-size: 1.5rem; color: #64748b; cursor: pointer; line-height: 1;">&times;</button>
+            </div>
+
+            <!-- Trade Selectors: Proposer (From) & Partner (With) -->
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; background: #f8fafc; padding: 12px 14px; border-radius: 12px; border: 1.5px solid #e2e8f0;">
+                <div>
+                    <label style="font-size: 0.78rem; font-weight: 800; color: #1e40af; text-transform: uppercase; letter-spacing: 0.5px; display: block; margin-bottom: 4px;">
+                        📤 Proposing Player (From):
+                    </label>
+                    <select id="trade-proposer-select" style="width: 100%; padding: 8px 12px; border-radius: 8px; border: 1.5px solid #93c5fd; font-weight: 700; font-size: 0.85rem; background: #ffffff; color: #0f172a;">
+                        <!-- Proposer options populated via JS -->
+                    </select>
+                </div>
+                <div>
+                    <label style="font-size: 0.78rem; font-weight: 800; color: #047857; text-transform: uppercase; letter-spacing: 0.5px; display: block; margin-bottom: 4px;">
+                        📥 Trading With (Partner / Bot):
+                    </label>
+                    <select id="trade-partner-select" style="width: 100%; padding: 8px 12px; border-radius: 8px; border: 1.5px solid #86efac; font-weight: 700; font-size: 0.85rem; background: #ffffff; color: #0f172a;">
+                        <!-- Partner options populated via JS -->
+                    </select>
+                </div>
+            </div>
+
+            <!-- Two-column trade table -->
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px;">
+                <!-- Left: Proposer's Offer -->
+                <div style="background: #f8fafc; border: 1.5px solid #dbeafe; border-radius: 12px; padding: 14px; display: flex; flex-direction: column;">
+                    <div id="trade-proposer-heading" style="font-size: 0.85rem; font-weight: 900; color: #2563eb; margin-bottom: 8px; text-transform: uppercase;">
+                        Your Offer (You Give)
+                    </div>
+                    <div style="font-size: 0.75rem; color: #64748b; margin-bottom: 8px;">Select properties to offer:</div>
+                    <div id="trade-my-props" style="display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow-y: auto; margin-bottom: 12px;">
+                        <!-- Checkboxes of proposer's properties -->
+                    </div>
+                    <div style="margin-top: auto;">
+                        <label id="trade-proposer-cash-label" style="font-size: 0.75rem; font-weight: 700; color: #334155;">Cash to Offer ($):</label>
+                        <input type="number" id="trade-my-cash" min="0" value="0" style="width: 100%; box-sizing: border-box; padding: 8px; border-radius: 8px; border: 1px solid #cbd5e1; margin-top: 4px; font-weight: 800; font-size: 0.9rem; color: #16a34a;">
+                    </div>
+                </div>
+
+                <!-- Right: Partner's Offer -->
+                <div style="background: #f8fafc; border: 1.5px solid #dcfce7; border-radius: 12px; padding: 14px; display: flex; flex-direction: column;">
+                    <div id="trade-partner-heading" style="font-size: 0.85rem; font-weight: 900; color: #059669; margin-bottom: 8px; text-transform: uppercase;">
+                        Their Offer (You Receive)
+                    </div>
+                    <div style="font-size: 0.75rem; color: #64748b; margin-bottom: 8px;">Select properties to request:</div>
+                    <div id="trade-partner-props" style="display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow-y: auto; margin-bottom: 12px;">
+                        <!-- Checkboxes of partner's properties -->
+                    </div>
+                    <div style="margin-top: auto;">
+                        <label id="trade-partner-cash-label" style="font-size: 0.75rem; font-weight: 700; color: #334155;">Cash to Request ($):</label>
+                        <input type="number" id="trade-partner-cash" min="0" value="0" style="width: 100%; box-sizing: border-box; padding: 8px; border-radius: 8px; border: 1px solid #cbd5e1; margin-top: 4px; font-weight: 800; font-size: 0.9rem; color: #2563eb;">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Status / Feedback from Bot/Player -->
+            <div id="trade-status-box" class="hidden" style="padding: 10px 14px; border-radius: 10px; font-size: 0.85rem; font-weight: 700; text-align: center;"></div>
+
+            <!-- Actions -->
+            <div style="display: flex; gap: 10px; justify-content: flex-end; margin-top: 8px;">
+                <button id="cancel-trade-btn" class="glass-btn" style="padding: 10px 20px; font-size: 0.85rem; background: #94a3b8; color: white;">Cancel</button>
+                <button id="send-trade-btn" class="glass-btn" style="padding: 10px 24px; font-size: 0.9rem; background: #16a34a; color: white; font-weight: 900;">Propose Trade</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- PASS & PLAY TRADE REVIEW MODAL (FOR LOCAL SINGLE-DEVICE PLAYERS) -->
+    <div id="pass-play-trade-modal" class="hidden" style="position: fixed; inset: 0; background: rgba(15, 23, 42, 0.92); z-index: 1200; display: flex; align-items: center; justify-content: center; backdrop-filter: blur(10px); padding: 15px;">
+        <div class="glass-panel" style="background: #ffffff; border-radius: 20px; width: 620px; max-width: 95vw; max-height: 90vh; overflow-y: auto; padding: 26px; box-shadow: 0 25px 50px rgba(0,0,0,0.5); border: 2px solid #3b82f6; display: flex; flex-direction: column; gap: 16px;">
+            <div style="text-align: center; border-bottom: 1px solid #e2e8f0; padding-bottom: 14px;">
+                <div style="font-size: 0.75rem; font-weight: 800; color: #3b82f6; letter-spacing: 2px; text-transform: uppercase;">🤝 Pass & Play Agreement Flow</div>
+                <h2 id="ppt-title" style="font-size: 1.4rem; font-weight: 900; color: #0f172a; margin-top: 4px;">Pass device to Target Player</h2>
+                <div id="ppt-subtitle" style="font-size: 0.85rem; color: #64748b; margin-top: 4px;">A trade deal was submitted. Review before accepting.</div>
+            </div>
+
+            <div id="ppt-gate-step" style="text-align: center; padding: 20px 10px;">
+                <div style="font-size: 3rem; margin-bottom: 12px;">💻 ➔ 👤</div>
+                <p style="font-size: 0.95rem; color: #334155; margin-bottom: 20px; font-weight: 600;">Please hand the laptop to <strong id="ppt-gate-player" style="color: #2563eb;">Player</strong> to review this deal privately.</p>
+                <button id="ppt-btn-proceed" class="glass-btn" style="background: #2563eb; color: #fff; padding: 12px 30px; font-size: 0.95rem; font-weight: 800; border-radius: 12px; width: 100%;">I AM THIS PLAYER — VIEW TRADE DETAILS</button>
+            </div>
+
+            <div id="ppt-review-step" style="display: none; flex-direction: column; gap: 16px;">
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+                    <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 12px; padding: 14px;">
+                        <div style="font-size: 0.78rem; font-weight: 900; color: #16a34a; text-transform: uppercase;">YOU RECEIVE:</div>
+                        <div id="ppt-receive-props" style="margin-top: 8px; font-size: 0.82rem; color: #1e293b; display: flex; flex-direction: column; gap: 4px;"></div>
+                        <div id="ppt-receive-cash" style="margin-top: 8px; font-weight: 800; font-size: 0.9rem; color: #15803d;"></div>
+                    </div>
+                    <div style="background: #fef2f2; border: 1px solid #fecaca; border-radius: 12px; padding: 14px;">
+                        <div style="font-size: 0.78rem; font-weight: 900; color: #dc2626; text-transform: uppercase;">YOU GIVE UP:</div>
+                        <div id="ppt-give-props" style="margin-top: 8px; font-size: 0.82rem; color: #1e293b; display: flex; flex-direction: column; gap: 4px;"></div>
+                        <div id="ppt-give-cash" style="margin-top: 8px; font-weight: 800; font-size: 0.9rem; color: #b91c1c;"></div>
+                    </div>
+                </div>
+
+                <div style="display: flex; gap: 10px; margin-top: 8px; flex-wrap: wrap;">
+                    <button id="ppt-btn-accept" class="glass-btn" style="flex: 1.2; min-width: 120px; background: #16a34a; color: #fff; padding: 12px; font-weight: 900; border-radius: 10px;">✅ ACCEPT DEAL</button>
+                    <button id="ppt-btn-counter" class="glass-btn" style="flex: 1; min-width: 120px; background: #f59e0b; color: #fff; padding: 12px; font-weight: 900; border-radius: 10px;">🔄 COUNTER-OFFER</button>
+                    <button id="ppt-btn-decline" class="glass-btn" style="flex: 0.8; min-width: 100px; background: #ef4444; color: #fff; padding: 12px; font-weight: 900; border-radius: 10px;">❌ DECLINE</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
+    <script src="/socket.io/socket.io.js"></script>
+    <script src="/audio.js?v=16"></script>
+    <script src="/monopoly/boardData.js?v=16"></script>
+    <script src="/monopoly/game.js?v=20"></script>
+</body>
+</html>
