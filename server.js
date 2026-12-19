@@ -342,6 +342,28 @@ function broadcastRoomsList() {
   io.emit('roomsList', roomList());
 }
 
+// Stale-room sweep: finished rooms with nobody connected go back to lobby;
+// abandoned mid-match rooms (everyone gone) are recycled so a new deploy
+// never hits "Game already in progress" for a board nobody is seeing.
+setInterval(function () {
+  for (const room of Array.from(ludoRooms.values())) {
+    const g = room.gs;
+    const anyConnected = g.turnOrder.some(function (pid) {
+      return g.players[pid] && g.players[pid].connected;
+    });
+    if (g.status === 'FINISHED' && !anyConnected) {
+      resetRoomToLobby(room);
+    } else if ((g.status === 'PLAYING' || g.status === 'PAUSED') && !anyConnected && room.sockets.size === 0) {
+      if (room.id === 'table-1') {
+        Object.assign(g, freshGameState());
+      } else {
+        ludoRooms.delete(room.id);
+      }
+      broadcastRoomsList();
+    }
+  }
+}, 20000).unref();
+
 // ── HELPERS ──────────────────────────────────────────────────────────────────
 function rollDice() { return crypto.randomInt(1, 7); }
 
@@ -473,6 +495,32 @@ function emitLobbyUpdate(room) {
     enableBlockRule: gs.enableBlockRule,
     roomId: room.id
   });
+}
+
+// Reset a room's match back to a fresh lobby, preserving connected
+// human/bot seats and lobby settings. Used when a match finishes, when
+// everyone leaves mid-match, and by the stale-room sweep.
+function resetRoomToLobby(room) {
+  const gs = room.gs;
+  const oldPlayers = Object.assign({}, gs.players);
+  const oldOrder = gs.turnOrder.slice();
+  const oldTokens = gs.tokensPerPlayer;
+  const oldBlockRule = gs.enableBlockRule;
+  const oldHostPid = gs.hostPersistentId;
+  const oldHostSocket = gs.hostSocketId;
+  Object.assign(gs, freshGameState());
+  gs.tokensPerPlayer = oldTokens;
+  gs.enableBlockRule = oldBlockRule;
+  gs.hostPersistentId = oldHostPid;
+  gs.hostSocketId = oldHostSocket;
+  oldOrder.forEach(function (pid) {
+    if (oldPlayers[pid] && (oldPlayers[pid].connected || oldPlayers[pid].isBot)) {
+      gs.players[pid] = Object.assign({}, oldPlayers[pid], { hasVotedRestart: false });
+      gs.turnOrder.push(pid);
+    }
+  });
+  emit(room, 'gameRestarted');
+  emitLobbyUpdate(room);
 }
 
 function currentColor(gs) {
@@ -1097,11 +1145,14 @@ io.on('connection', (socket) => {
     if (requestedRoomId) {
       const r = ludoRooms.get(requestedRoomId);
       if (!r) return null;
-      if (r.gs.status === 'LOBBY' && r.gs.turnOrder.length < 4) return r;
+      if ((r.gs.status === 'LOBBY' || r.gs.status === 'FINISHED') && (r.gs.status === 'FINISHED' || r.gs.turnOrder.length < 4)) return r;
       return null;
     }
     for (const r of ludoRooms.values()) {
       if (r.gs.status === 'LOBBY' && r.gs.turnOrder.length < 4) return r;
+    }
+    for (const r of ludoRooms.values()) {
+      if (r.gs.status === 'FINISHED') return r;
     }
     if (ludoRooms.size < MAX_ROOMS) return createLudoRoom();
     return null;
@@ -1151,6 +1202,10 @@ io.on('connection', (socket) => {
     const room = existingRoom || socket.data.room || assignRoom(socket, requestedRoomId);
     if (!room) return socket.emit('errorMsg', 'All 5 Ludo matches are full. Please wait for a seat to open.');
     const gs = room.gs;
+    // A finished match nobody is watching must not block the lobby/board:
+    // recycle it to a fresh lobby before this player joins/merges.
+    if (gs.status === 'FINISHED') resetRoomToLobby(room);
+    if (room._cleanupTimer) { clearTimeout(room._cleanupTimer); room._cleanupTimer = null; }
     socket.data.room = room;
     room.sockets.add(socket.id);
     socket.join(room.id);
@@ -1399,6 +1454,8 @@ io.on('connection', (socket) => {
   socket.on('startGame', (settings) => {
     const room = socket.data.room; if (!room) return;
     const gs = room.gs;
+    // Deploying from a finished match starts a fresh one instead of erroring.
+    if (gs.status === 'FINISHED') resetRoomToLobby(room);
     if (gs.status !== 'LOBBY') return socket.emit('errorMsg', 'Game already in progress in room ' + room.id + '.');
     if (gs.turnOrder.length < 2) return socket.emit('errorMsg', 'Need at least 2 players (or add a bot) to start.');
     if (!isSocketHost(socket.id)) return socket.emit('errorMsg', 'Only the squad leader can deploy the game.');
@@ -1787,6 +1844,22 @@ io.on('connection', (socket) => {
     if (pids.length > 0) emitLobbyUpdate(room);
     if (room.id !== 'table-1' && room.sockets.size === 0 && room.gs.turnOrder.length === 0) ludoRooms.delete(room.id);
     broadcastRoomsList();
+    // Abandoned-room recycle: if this was the last socket, reset/delete the
+    // room after a grace period (reconnects cancel the timer in identify).
+    if (room.sockets.size === 0 && ludoRooms.get(room.id) === room) {
+      if (room._cleanupTimer) clearTimeout(room._cleanupTimer);
+      room._cleanupTimer = setTimeout(function () {
+        room._cleanupTimer = null;
+        if (room.sockets.size > 0) return;
+        if (room.id === 'table-1') {
+          Object.assign(room.gs, freshGameState());
+        } else {
+          ludoRooms.delete(room.id);
+        }
+        broadcastRoomsList();
+      }, 30000);
+      if (room._cleanupTimer.unref) room._cleanupTimer.unref();
+    }
   });
 });
 

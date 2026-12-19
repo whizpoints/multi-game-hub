@@ -752,7 +752,20 @@ $('start-btn').addEventListener('click', () => {
 });
 
 socket.on('lobbyUpdate', (data) => {
-  if (currentGameState && (currentGameState.status === 'PLAYING' || currentGameState?.status === 'PAUSED')) return;
+  // Never flip away from the board mid-match. gameStarted payloads have no
+  // `status`, so also treat a state with `turn` (or a visible game screen)
+  // as an active game. Late lobbyUpdates (voice join, stale-socket
+  // disconnect, reconnect) previously bounced everyone back to lobby
+  // while the server game (and bots) kept playing.
+  const gameScreenEl = document.getElementById('game-screen');
+  const inActiveGame = !!currentGameState && (
+    currentGameState.status === 'PLAYING' ||
+    currentGameState.status === 'PAUSED' ||
+    currentGameState.status === 'FINISHED' ||
+    !!currentGameState.turn ||
+    !!(gameScreenEl && !gameScreenEl.classList.contains('hidden'))
+  );
+  if (inActiveGame) return;
   showScreen('lobby');
   $('share-url').value = getShareUrl();
 
@@ -938,6 +951,7 @@ socket.on('lobbyUpdate', (data) => {
 //  GAME START
 // ══════════════════════════════════════════════════════════════════════════════
 async function enterGame(data) {
+  if (data && !data.status) data.status = 'PLAYING';
   currentGameState = data;
   myColors = data.players.filter(p => !p.isBot && !p.id.startsWith('bot_') && (p.id === persistentId || p.hostId === persistentId)).map(p => p.color);
 
