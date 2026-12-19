@@ -1064,6 +1064,8 @@ app.get('/api/board-config', (req, res) => {
     COLOR_START: rgs.colorStart,
     HOME_ENTRY_INDEX: rgs.homeEntryIndex,
     HOME_COLUMNS: rgs.homeColumns,
+    HOME_CENTER,
+    SAFE_SQUARES,
     CAGE_PIXELS: rgs.cagePixels,
     HOME_PIXELS: rgs.homePixels,
     basePos: dynamicSeats.basePos,

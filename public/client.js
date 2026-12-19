@@ -974,10 +974,16 @@ async function enterGame(data) {
   boardConfig.tokensPerPlayer = tokensCount;
   if (currentGameState) currentGameState.tokensPerPlayer = tokensCount;
 
-  renderBoard(data.players);
-  initStatusCards(data.players);
-  updateStatusCards(data.players, data.tokens, data.rankings || []);
-  updateTokenPositions(data.tokens);
+  try {
+    renderBoard(data.players);
+    initStatusCards(data.players);
+    updateStatusCards(data.players, data.tokens, data.rankings || []);
+    updateTokenPositions(data.tokens);
+  } catch (renderErr) {
+    // Never trap the player in the lobby because of a render error:
+    // the game is live on the server, so always show the board screen.
+    console.error('Enter-game render failed:', renderErr);
+  }
   
   const myPlayer = (data.players || []).find(p => p.id === persistentId);
   const isHost = (myPlayer && myPlayer.isHost) || (currentHostId === persistentId) || (data.hostId && data.hostId === persistentId);
@@ -1086,7 +1092,7 @@ function renderBoard(players) {
       x: p.x + 2, y: p.y + 2, width: 56, height: 56,
       fill: fillColor, stroke: strokeColor, 'stroke-width': 1, rx: 6
     }));
-    if (boardConfig.SAFE_SQUARES.includes(i)) {
+    if ((boardConfig.SAFE_SQUARES || []).includes(i)) {
       const star = svgEl('polygon', {
         points: '30,13 34,23 45,23 36,30 40,41 30,34 20,41 24,30 15,23 26,23',
         transform: `translate(${p.x}, ${p.y})`,
