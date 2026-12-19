@@ -445,7 +445,19 @@ function playersArray(room) {
 
 function emitLobbyUpdate(room) {
   const gs = room.gs;
-  const currentHost = (gs.hostPersistentId && gs.players[gs.hostPersistentId]) 
+  // Ghost-host fix: if the squad leader disconnected (entry remains for
+  // reconnect), promote the first connected human so the lobby never locks.
+  if (gs.status === 'LOBBY' && gs.hostPersistentId && gs.players[gs.hostPersistentId] && !gs.players[gs.hostPersistentId].connected) {
+    const nextHost = gs.turnOrder.find(function (pid) {
+      const p = gs.players[pid];
+      return p && p.connected && !p.isBot;
+    });
+    if (nextHost) {
+      gs.hostPersistentId = nextHost;
+      gs.hostSocketId = gs.players[nextHost].socketId;
+    }
+  }
+  const currentHost = (gs.hostPersistentId && gs.players[gs.hostPersistentId])
     ? gs.hostPersistentId 
     : (gs.turnOrder.length > 0 ? gs.turnOrder[0] : null);
   if (!gs.hostPersistentId || !gs.players[gs.hostPersistentId]) {
@@ -1326,6 +1338,9 @@ io.on('connection', (socket) => {
       (gs.players[id].socketIds && gs.players[id].socketIds.includes(socketId))
     );
     if (gs.hostPersistentId && pidsForSocket.includes(gs.hostPersistentId)) return true;
+    // Ghost-host fallback: leader slot is disconnected in lobby -> any seated connected player may act.
+    const hostPlayer = gs.hostPersistentId && gs.players[gs.hostPersistentId];
+    if (gs.status === 'LOBBY' && hostPlayer && !hostPlayer.connected && pidsForSocket.length > 0) return true;
     const connectedHumans = Object.values(gs.players).filter(p => !p.isBot && p.connected);
     if (connectedHumans.length <= 1) return true;
     if (gs.turnOrder.length > 0 && pidsForSocket.includes(gs.turnOrder[0])) return true;
@@ -1384,8 +1399,10 @@ io.on('connection', (socket) => {
   socket.on('startGame', (settings) => {
     const room = socket.data.room; if (!room) return;
     const gs = room.gs;
-    if (gs.status !== 'LOBBY' || gs.turnOrder.length < 2) return;
-    if (!isSocketHost(socket.id)) return;
+    if (gs.status !== 'LOBBY') return socket.emit('errorMsg', 'Game already in progress in room ' + room.id + '.');
+    if (gs.turnOrder.length < 2) return socket.emit('errorMsg', 'Need at least 2 players (or add a bot) to start.');
+    if (!isSocketHost(socket.id)) return socket.emit('errorMsg', 'Only the squad leader can deploy the game.');
+    console.log('[LUDO] startGame room=' + room.id + ' socket=' + socket.id + ' players=' + gs.turnOrder.join(','));
 
     if (settings) {
       if (settings.tokensPerPlayer !== undefined) {

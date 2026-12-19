@@ -918,9 +918,14 @@ socket.on('lobbyUpdate', (data) => {
     if ($('add-bot-btn')) $('add-bot-btn').classList.add('hidden');
   }
 
-  if (playersList.length >= 2) {
+  const myLobbyPlayer = playersList.find(function (p) { return p.id === persistentId; });
+  const iAmLeader = isHost || (myLobbyPlayer && myLobbyPlayer.isHost) || isSoloHuman;
+  if (playersList.length >= 2 && iAmLeader) {
     $('start-btn').classList.remove('hidden');
-    $('waiting-text').textContent = `${playersList.length} players ready`;
+    if (playersList.length >= 2) $('waiting-text').textContent = `${playersList.length} players ready — you are squad leader, hit DEPLOY`;
+  } else if (playersList.length >= 2) {
+    $('start-btn').classList.add('hidden');
+    $('waiting-text').textContent = `${playersList.length} players ready — waiting for squad leader to deploy…`;
   } else {
     $('start-btn').classList.add('hidden');
     $('waiting-text').textContent = playersList.length === 1
@@ -2429,7 +2434,7 @@ socket.on('roomJoined', function (data) {
   setMyRoom(data.roomId);
   renderRoomList(data.rooms || []);
   if (switched) closeAllVoicePeers();
-  if (voiceState.stream) {
+  if (voiceState.joined) {
     socket.emit('voiceJoin', { muted: voiceState.muted });
     connectVoicePeers();
   }
@@ -2498,7 +2503,11 @@ socket.on('pingUpdate', function (data) {
 // ── Voice chat (WebRTC mesh, STUN; TURN recommended for strict NATs) ──
 const voiceState = {
   stream: null,
-  muted: false,
+  joined: false,
+  micLive: false,
+  hearing: true,
+  muted: true,
+  gateUntil: 0,
   peers: new Map(),
   speaking: false,
   analyser: null,
@@ -2509,32 +2518,66 @@ let lastLobbyPlayers = [];
 
 socket.on('lobbyUpdate', function (data) {
   lastLobbyPlayers = Array.isArray(data) ? data : (data.players || []);
-  if (voiceState.stream) connectVoicePeers();
+  if (voiceState.joined) connectVoicePeers();
 });
 
 function voiceButtons() { return document.querySelectorAll('.voice-toggle-btn'); }
 let voicePttActive = false;
 function renderVoiceButtons() {
   voiceButtons().forEach(function (b) {
-    b.classList.toggle('voice-on', !!voiceState.stream);
-    b.classList.toggle('voice-muted', !!voiceState.stream && voiceState.muted);
-    b.classList.toggle('voice-speaking', !!voiceState.stream && !voiceState.muted && voiceState.speaking);
-    b.textContent = !voiceState.stream ? '🎤 Voice Off'
-      : voiceState.muted ? '🎤 Hold to Talk' : '🎤 Talking…';
-    b.title = !voiceState.stream ? 'Join voice chat (starts muted — push-to-talk)'
-      : 'Hold button or SPACE to talk · Alt+Click to leave voice · Headphones recommended';
+    b.classList.toggle('voice-on', voiceState.joined);
+    b.classList.toggle('voice-muted', voiceState.joined && voiceState.muted);
+    b.classList.toggle('voice-speaking', voiceState.joined && !voiceState.muted && voiceState.speaking);
+    if (!voiceState.joined) {
+      b.textContent = '🎤 Voice Off';
+      b.title = 'Join voice chat with mic (starts muted — you will still hear everyone)';
+    } else if (!voiceState.stream) {
+      b.textContent = '🎤 Mic Off · Listen';
+      b.title = 'Listening only. Click to turn your mic on · Alt+Click to leave voice';
+    } else if (voiceState.muted) {
+      b.textContent = '🎤 Mic Muted';
+      b.title = 'Click for live mic · Hold button/SPACE to talk · Alt+Click leaves voice. You can always hear others while joined.';
+    } else {
+      b.textContent = '🎤 Mic Live';
+      b.title = 'Click to mute mic (hearing stays on) · Alt+Click leaves voice · Headphones recommended';
+    }
+  });
+  renderHearButtons();
+}
+function hearButtons() { return document.querySelectorAll('.hear-toggle-btn'); }
+function renderHearButtons() {
+  hearButtons().forEach(function (b) {
+    b.classList.toggle('hidden', !voiceState.joined);
+    b.textContent = voiceState.hearing ? '🔊 Hear On' : '🔇 Hear Off';
+    b.title = voiceState.hearing ? 'You can hear everyone. Click to mute hearing (mic unaffected).'
+      : 'Hearing muted. Click to hear everyone again.';
   });
 }
-function setVoicePtt(on) {
+function effectiveMuted() { return !voiceState.micLive && !voicePttActive; }
+function refreshTrackGate() {
   if (!voiceState.stream) return;
-  voiceState.muted = !on;
-  voiceState.stream.getTracks().forEach(function (t) { t.enabled = on; });
-  socket.emit('voiceMute', { muted: !on });
-  if (!on) {
+  // Noise gate: only transmit while voice is above the noise floor
+  // (gateUntil is refreshed by the analyser loop + a grace window on unmute),
+  // so dice/rolling/TV sounds don't leak through between words.
+  const open = !voiceState.muted && Date.now() < voiceState.gateUntil;
+  voiceState.stream.getTracks().forEach(function (t) { t.enabled = open; });
+}
+function applyVoiceMuteState() {
+  voiceState.muted = effectiveMuted();
+  if (!voiceState.muted) {
+    voiceState.gateUntil = Math.max(voiceState.gateUntil || 0, Date.now() + 1200);
+  }
+  refreshTrackGate();
+  if (voiceState.joined) socket.emit('voiceMute', { muted: voiceState.muted });
+  if (voiceState.muted) {
     voiceState.speaking = false;
     socket.emit('voiceSpeaking', { speaking: false });
   }
   renderVoiceButtons();
+}
+function setVoicePtt(on) {
+  voicePttActive = on;
+  applyVoiceMuteState();
 }
 
 function closeVoicePeer(remoteId) {
@@ -2549,7 +2592,7 @@ function closeAllVoicePeers() {
 }
 
 function createVoicePeer(remoteId, initiator) {
-  if (!voiceState.stream || voiceState.peers.has(remoteId)) return null;
+  if (!voiceState.joined || voiceState.peers.has(remoteId)) return null;
   if (!window.RTCPeerConnection) return null;
   const pc = new RTCPeerConnection({
     iceServers: [
@@ -2557,7 +2600,12 @@ function createVoicePeer(remoteId, initiator) {
       { urls: 'stun:stun1.l.google.com:19302' }
     ]
   });
-  voiceState.stream.getTracks().forEach(function (t) { pc.addTrack(t, voiceState.stream); });
+  if (voiceState.stream) {
+    voiceState.stream.getTracks().forEach(function (t) { pc.addTrack(t, voiceState.stream); });
+  } else {
+    // Listen-only: receive audio without publishing a mic track.
+    try { pc.addTransceiver('audio', { direction: 'recvonly' }); } catch (e) {}
+  }
   pc.onicecandidate = function (e) {
     if (e.candidate) socket.emit('voiceIce', { targetSocketId: remoteId, candidate: e.candidate });
   };
@@ -2569,13 +2617,20 @@ function createVoicePeer(remoteId, initiator) {
     let entry = voiceState.peers.get(remoteId);
     if (entry && entry.audio) {
       if (entry.audio.srcObject !== remoteStream) entry.audio.srcObject = remoteStream;
+      entry.audio.muted = !voiceState.hearing;
+      const p0 = entry.audio.play();
+      if (p0 && p0.catch) p0.catch(function () {});
       return;
     }
     const audio = document.createElement('audio');
     audio.autoplay = true;
     audio.dataset.voicePeer = remoteId;
+    audio.muted = !voiceState.hearing;
+    audio.volume = 1;
     audio.srcObject = remoteStream;
     document.body.appendChild(audio);
+    const pr = audio.play();
+    if (pr && pr.catch) pr.catch(function () {});
     if (entry) entry.audio = audio;
   };
   pc.onconnectionstatechange = function () {
@@ -2593,7 +2648,7 @@ function createVoicePeer(remoteId, initiator) {
 }
 
 function connectVoicePeers() {
-  if (!voiceState.stream || !socket.id) return;
+  if (!voiceState.joined || !socket.id) return;
   lastLobbyPlayers.forEach(function (p) {
     if (!p.socketId || p.socketId === socket.id || !p.voiceAvailable) return;
     // Glare avoidance: only the lexicographically smaller socket id initiates.
@@ -2602,7 +2657,7 @@ function connectVoicePeers() {
 }
 
 socket.on('voiceSignal', async function (data) {
-  if (!voiceState.stream || !data || !data.fromSocketId) return;
+  if (!voiceState.joined || !data || !data.fromSocketId) return;
   const remoteId = data.fromSocketId;
   let entry = voiceState.peers.get(remoteId);
   try {
@@ -2627,7 +2682,7 @@ socket.on('voiceState', function (data) {
     el.textContent = data.available ? ('🎤' + (data.muted ? ' muted' : '')) : '';
   });
   if (!data.available) { closeVoicePeer(data.socketId); return; }
-  if (voiceState.stream && data.socketId !== socket.id && socket.id && socket.id < data.socketId) {
+  if (voiceState.joined && data.socketId !== socket.id && socket.id && socket.id < data.socketId) {
     createVoicePeer(data.socketId, true);
   }
 });
@@ -2656,6 +2711,8 @@ function startSpeakingDetection() {
       let sum = 0;
       for (let i = 0; i < buf.length; i++) { const v = (buf[i] - 128) / 128; sum += v * v; }
       const rms = Math.sqrt(sum / buf.length);
+      if (rms > 0.025) voiceState.gateUntil = Date.now() + 400;
+      refreshTrackGate();
       const speaking = rms > 0.03 && !voiceState.muted;
       if (speaking !== voiceState.speaking) {
         voiceState.speaking = speaking;
@@ -2676,59 +2733,126 @@ function stopVoiceChat() {
   if (voiceState.audioCtx) { try { voiceState.audioCtx.close(); } catch (e) {} voiceState.audioCtx = null; }
   voiceState.analyser = null;
   voiceState.speaking = false;
-  voiceState.muted = false;
+  voiceState.joined = false;
+  voiceState.micLive = false;
+  voiceState.hearing = true;
+  voiceState.muted = true;
+  voiceState.gateUntil = 0;
   voicePttActive = false;
   socket.emit('voiceLeave');
   renderVoiceButtons();
 }
 
+async function getMicStream() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    toast('Voice chat is not supported in this browser', 'error');
+    return null;
+  }
+  try {
+    // Explicit DSP chain stops speaker->mic feedback echo and room noise.
+    return await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true
+      }
+    });
+  } catch (e) {
+    toast('Microphone permission denied — allow mic access, or use 🔊 Listen only', 'error');
+    return null;
+  }
+}
+
+function joinVoiceListenOnly() {
+  voiceState.joined = true;
+  voiceState.micLive = false;
+  voiceState.muted = true;
+  socket.emit('voiceJoin', { muted: true });
+  connectVoicePeers();
+  renderVoiceButtons();
+  toast('Listening only — you can hear everyone. Click 🎤 to enable your mic.', 'success');
+}
+
 async function toggleVoiceCycle() {
-  if (!voiceState.stream) {
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      return toast('Voice chat is not supported in this browser', 'error');
-    }
-    try {
-      // Explicit DSP chain stops speaker->mic feedback echo and room noise.
-      voiceState.stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true
-        }
-      });
-    } catch (e) {
-      return toast('Microphone permission denied — allow mic access to use voice chat', 'error');
-    }
-    // Push-to-talk: join MUTED. Open mic + speakers = echo/feedback loop.
+  if (!voiceState.joined) {
+    const stream = await getMicStream();
+    if (!stream) return;
+    voiceState.stream = stream;
+    voiceState.joined = true;
+    // Join with mic muted (push-to-talk available). Hearing is always on.
+    voiceState.micLive = false;
     voiceState.muted = true;
-    voiceState.stream.getTracks().forEach(function (t) { t.enabled = false; });
+    stream.getTracks().forEach(function (t) { t.enabled = false; });
     socket.emit('voiceJoin', { muted: true });
     startSpeakingDetection();
     connectVoicePeers();
     renderVoiceButtons();
-    toast('Voice on (muted) — hold 🎤 or SPACE to talk. Headphones recommended.', 'success');
+    toast('Voice joined — you can HEAR everyone. Click 🎤 for live mic, or hold 🎤/SPACE to talk.', 'success');
     return;
   }
-  // Already joined: talking is via push-to-talk (pointer/space handlers).
+  if (!voiceState.stream) {
+    // Listen-only -> enable mic (this click makes the mic live).
+    const stream = await getMicStream();
+    if (!stream) return;
+    voiceState.stream = stream;
+    voiceState.micLive = true;
+    // Publish the mic track on existing peer connections and renegotiate.
+    voiceState.peers.forEach(function (entry, remoteId) {
+      stream.getTracks().forEach(function (t) {
+        try { entry.pc.addTrack(t, stream); } catch (e) {}
+      });
+      entry.pc.createOffer()
+        .then(function (offer) { return entry.pc.setLocalDescription(offer); })
+        .then(function () { socket.emit('voiceOffer', { targetSocketId: remoteId, offer: entry.pc.localDescription }); })
+        .catch(function () {});
+    });
+    startSpeakingDetection();
+    applyVoiceMuteState();
+    toast('Mic live — squad can hear you', 'success');
+    return;
+  }
+  // Joined with mic: click toggles persistent mic on/off. Hearing unaffected.
+  voiceState.micLive = !voiceState.micLive;
+  applyVoiceMuteState();
+  toast(voiceState.micLive ? 'Mic live — squad can hear you' : 'Mic muted — you can still HEAR everyone', 'info');
 }
 
+let voicePttPressTimer = null;
 voiceButtons().forEach(function (b) {
   b.addEventListener('click', function (e) {
-    if (e.altKey && voiceState.stream) { voicePttActive = false; stopVoiceChat(); toast('Voice chat off', 'info'); return; }
-    if (!voiceState.stream) toggleVoiceCycle();
-    // When joined, click is ignored: use hold-to-talk instead.
+    if (e.altKey && voiceState.joined) { stopVoiceChat(); toast('Voice chat off', 'info'); return; }
+    toggleVoiceCycle();
   });
   b.addEventListener('pointerdown', function (e) {
+    // Short press = click (toggle mic). Hold >220ms = push-to-talk.
     if (voiceState.stream && !e.altKey) {
-      voicePttActive = true;
-      setVoicePtt(true);
-      e.preventDefault();
+      if (voicePttPressTimer) clearTimeout(voicePttPressTimer);
+      voicePttPressTimer = setTimeout(function () { setVoicePtt(true); }, 220);
     }
   });
   ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (ev) {
     b.addEventListener(ev, function () {
-      if (voicePttActive) { voicePttActive = false; setVoicePtt(false); }
+      if (voicePttPressTimer) { clearTimeout(voicePttPressTimer); voicePttPressTimer = null; }
+      if (voicePttActive) setVoicePtt(false);
     });
+  });
+});
+
+hearButtons().forEach(function (b) {
+  b.addEventListener('click', function () {
+    if (!voiceState.joined) { joinVoiceListenOnly(); return; }
+    voiceState.hearing = !voiceState.hearing;
+    voiceState.peers.forEach(function (entry) {
+      if (entry.audio) {
+        entry.audio.muted = !voiceState.hearing;
+        if (voiceState.hearing) {
+          const pr = entry.audio.play();
+          if (pr && pr.catch) pr.catch(function () {});
+        }
+      }
+    });
+    renderVoiceButtons();
+    toast(voiceState.hearing ? 'Hearing on — you can hear everyone' : 'Hearing muted (your mic state is unchanged)', 'info');
   });
 });
 
@@ -2750,11 +2874,11 @@ window.addEventListener('keyup', function (e) {
   if (voicePttActive) { voicePttActive = false; setVoicePtt(false); }
 });
 window.addEventListener('pagehide', function () {
-  if (voiceState.stream) socket.emit('voiceLeave');
+  if (voiceState.joined) socket.emit('voiceLeave');
 });
 socket.on('connect', function () {
   socket.emit('listRooms', renderRoomList);
-  if (voiceState.stream) {
+  if (voiceState.joined) {
     closeAllVoicePeers();
     socket.emit('voiceJoin', { muted: voiceState.muted });
     connectVoicePeers();

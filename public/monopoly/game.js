@@ -3081,10 +3081,12 @@ socket.on('gameOver', (data) => {
     hud.id = 'mono-net-hud';
     hud.style.cssText = 'position:fixed;right:12px;bottom:12px;z-index:9999;display:flex;gap:8px;align-items:center;';
     hud.innerHTML = '<span id="mono-ping" style="font-weight:800;font-size:0.8rem;padding:6px 10px;border-radius:999px;background:#fff;border:1.5px solid #e2e8f0;color:#64748b;">📶 --ms</span>' +
-      '<button id="mono-voice-btn" type="button" title="Click: voice on · Click: mute · Alt+Click: leave" style="width:auto;padding:8px 14px;border-radius:999px;border:1.5px solid #cbd5e1;background:#fff;font-weight:800;cursor:pointer;">🎤 Voice Off</button>';
+      '<button id="mono-voice-btn" type="button" style="width:auto;display:none;padding:8px 14px;border-radius:999px;border:1.5px solid #cbd5e1;background:#fff;font-weight:800;cursor:pointer;">🎤 Voice Off</button>' +
+      '<button id="mono-hear-btn" type="button" style="width:auto;display:none;padding:8px 14px;border-radius:999px;border:1.5px solid #cbd5e1;background:#fff;font-weight:800;cursor:pointer;" title="Hear everyone even when your mic is off">🔊 Hear On</button>';
     document.body.appendChild(hud);
     const pingEl = document.getElementById('mono-ping');
     const voiceBtn = document.getElementById('mono-voice-btn');
+    const hearBtn = document.getElementById('mono-hear-btn');
 
     async function measureMonoPing() {
       if (!monoSocket.connected) return;
@@ -3099,21 +3101,65 @@ socket.on('gameOver', (data) => {
     setInterval(measureMonoPing, 2000);
     setTimeout(measureMonoPing, 800);
 
-    const vs = { stream: null, muted: true, peers: new Map(), uuidToSocket: new Map() };
+    const vs = { stream: null, joined: false, micLive: false, hearing: true, muted: true, gateUntil: 0, peers: new Map(), uuidToSocket: new Map() };
     let monoPttActive = false;
+    function refreshMonoGate() {
+      if (!vs.stream) return;
+      const open = !vs.muted && Date.now() < vs.gateUntil;
+      vs.stream.getTracks().forEach(function (t) { t.enabled = open; });
+    }
     function renderMonoVoiceBtn() {
-      voiceBtn.textContent = !vs.stream ? '🎤 Voice Off' : (vs.muted ? '🎤 Hold to Talk' : '🎤 Talking…');
-      voiceBtn.style.background = vs.stream ? '#10b981' : '#fff';
-      voiceBtn.style.color = vs.stream ? '#fff' : '#0f172a';
-      voiceBtn.title = !vs.stream ? 'Join voice chat (starts muted — push-to-talk)'
-        : 'Hold button or SPACE to talk · Alt+Click to leave · Headphones recommended';
+      voiceBtn.style.display = '';
+      hearBtn.style.display = vs.joined ? '' : 'none';
+      hearBtn.textContent = vs.hearing ? '🔊 Hear On' : '🔇 Hear Off';
+      if (!vs.joined) {
+        voiceBtn.textContent = '🎤 Voice Off';
+        voiceBtn.title = 'Join voice chat with mic (starts muted — you will still hear everyone)';
+      } else if (!vs.stream) {
+        voiceBtn.textContent = '🎤 Mic Off · Listen';
+        voiceBtn.title = 'Listening only. Click to turn your mic on · Alt+Click leaves voice';
+      } else if (vs.muted) {
+        voiceBtn.textContent = '🎤 Mic Muted';
+        voiceBtn.title = 'Click for live mic · Hold button/SPACE to talk · Alt+Click leaves voice. You can always hear others while joined.';
+      } else {
+        voiceBtn.textContent = '🎤 Mic Live';
+        voiceBtn.title = 'Click to mute mic (hearing stays on) · Alt+Click leaves voice · Headphones recommended';
+      }
+      voiceBtn.style.background = vs.joined ? '#10b981' : '#fff';
+      voiceBtn.style.color = vs.joined ? '#fff' : '#0f172a';
+    }
+    function applyMonoMuteState() {
+      vs.muted = !vs.micLive && !monoPttActive;
+      if (!vs.muted) vs.gateUntil = Math.max(vs.gateUntil || 0, Date.now() + 1200);
+      refreshMonoGate();
+      if (vs.joined) monoSocket.emit('voiceMute', { muted: vs.muted });
+      renderMonoVoiceBtn();
     }
     function setMonoPtt(on) {
-      if (!vs.stream) return;
-      vs.muted = !on;
-      vs.stream.getTracks().forEach(function (t) { t.enabled = on; });
-      monoSocket.emit('voiceMute', { muted: !on });
-      renderMonoVoiceBtn();
+      monoPttActive = on;
+      applyMonoMuteState();
+    }
+    function startMonoGate() {
+      try {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx || !vs.stream || vs._gateTimer) return;
+        const ctx = new Ctx();
+        vs._gateCtx = ctx;
+        const src = ctx.createMediaStreamSource(vs.stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 512;
+        src.connect(analyser);
+        const buf = new Uint8Array(analyser.fftSize);
+        vs._gateTimer = setInterval(function () {
+          if (!vs.stream) return;
+          analyser.getByteTimeDomainData(buf);
+          let sum = 0;
+          for (let i = 0; i < buf.length; i++) { const v = (buf[i] - 128) / 128; sum += v * v; }
+          const rms = Math.sqrt(sum / buf.length);
+          if (rms > 0.025) vs.gateUntil = Date.now() + 400;
+          refreshMonoGate();
+        }, 150);
+      } catch (e) { /* gate is best-effort */ }
     }
     function closeMonoPeer(uuid) {
       const pc = vs.peers.get(uuid);
@@ -3122,11 +3168,15 @@ socket.on('gameOver', (data) => {
       vs.peers.delete(uuid);
     }
     function createMonoPeer(uuid, initiator) {
-      if (!vs.stream || vs.peers.has(uuid) || !window.RTCPeerConnection) return null;
+      if (!vs.joined || vs.peers.has(uuid) || !window.RTCPeerConnection) return null;
       const targetSocketId = vs.uuidToSocket.get(uuid);
       if (!targetSocketId) return null;
       const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] });
-      vs.stream.getTracks().forEach(function (t) { pc.addTrack(t, vs.stream); });
+      if (vs.stream) {
+        vs.stream.getTracks().forEach(function (t) { pc.addTrack(t, vs.stream); });
+      } else {
+        try { pc.addTransceiver('audio', { direction: 'recvonly' }); } catch (e) {}
+      }
       pc.onicecandidate = function (e) {
         if (e.candidate) monoSocket.emit('voiceIce', { targetUuid: uuid, candidate: e.candidate });
       };
@@ -3137,12 +3187,19 @@ socket.on('gameOver', (data) => {
         if (!remoteStream) return;
         if (pc._audioEl) {
           if (pc._audioEl.srcObject !== remoteStream) pc._audioEl.srcObject = remoteStream;
+          pc._audioEl.muted = !vs.hearing;
+          const p0 = pc._audioEl.play();
+          if (p0 && p0.catch) p0.catch(function () {});
           return;
         }
         const audio = document.createElement('audio');
         audio.autoplay = true;
+        audio.muted = !vs.hearing;
+        audio.volume = 1;
         audio.srcObject = remoteStream;
         document.body.appendChild(audio);
+        const pr = audio.play();
+        if (pr && pr.catch) pr.catch(function () {});
         pc._audioEl = audio;
       };
       pc.onconnectionstatechange = function () {
@@ -3165,13 +3222,13 @@ socket.on('gameOver', (data) => {
       if (!data) return;
       if (data.uuid && data.socketId) vs.uuidToSocket.set(data.uuid, data.socketId);
       if (!data.available && data.uuid) { vs.uuidToSocket.delete(data.uuid); closeMonoPeer(data.uuid); }
-      if (data.available && vs.stream && data.uuid && data.uuid !== myUuid && monoSocket.id && monoSocket.id < data.socketId) {
+      if (data.available && vs.joined && data.uuid && data.uuid !== myUuid && monoSocket.id && monoSocket.id < data.socketId) {
         createMonoPeer(data.uuid, true);
       }
     });
 
     monoSocket.on('voiceSignal', async function (data) {
-      if (!vs.stream || !data || !data.fromUuid) return;
+      if (!vs.joined || !data || !data.fromUuid) return;
       if (data.fromSocketId) vs.uuidToSocket.set(data.fromUuid, data.fromSocketId);
       let pc = vs.peers.get(data.fromUuid);
       try {
@@ -3190,45 +3247,103 @@ socket.on('gameOver', (data) => {
       } catch (e) {}
     });
 
+    async function getMonoMic() {
+      try {
+        // Explicit DSP chain stops speaker->mic feedback echo and room noise.
+        return await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+        });
+      } catch (err) {
+        Swal.fire('Notice', 'Microphone permission denied — or use 🔊 Listen only', 'warning');
+        return null;
+      }
+    }
+    function connectMonoPeers() {
+      vs.uuidToSocket.forEach(function (sid, uuid) {
+        if (uuid && uuid !== myUuid && monoSocket.id && monoSocket.id < sid) createMonoPeer(uuid, true);
+      });
+    }
     voiceBtn.addEventListener('click', async function (e) {
-      if (e.altKey && vs.stream) {
+      if (e.altKey && vs.joined) {
         monoPttActive = false;
-        vs.stream.getTracks().forEach(function (t) { t.stop(); });
-        vs.stream = null; vs.muted = true;
+        if (vs.stream) vs.stream.getTracks().forEach(function (t) { t.stop(); });
+        vs.stream = null; vs.joined = false; vs.micLive = false; vs.hearing = true; vs.muted = true;
         vs.peers.forEach(function (pc) { try { pc.close(); } catch (err) {} if (pc._audioEl) pc._audioEl.remove(); });
         vs.peers.clear();
         monoSocket.emit('voiceLeave');
         renderMonoVoiceBtn();
         return;
       }
-      if (!vs.stream) {
-        try {
-          // Explicit DSP chain stops speaker->mic feedback echo and room noise.
-          vs.stream = await navigator.mediaDevices.getUserMedia({
-            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-          });
-        }
-        catch (err) { Swal.fire('Notice', 'Microphone permission denied', 'warning'); return; }
-        // Push-to-talk: join MUTED. Open mic + speakers = echo/feedback loop.
+      if (!vs.joined) {
+        const stream = await getMonoMic();
+        if (!stream) return;
+        vs.stream = stream;
+        vs.joined = true;
+        vs.micLive = false;
         vs.muted = true;
-        vs.stream.getTracks().forEach(function (t) { t.enabled = false; });
+        stream.getTracks().forEach(function (t) { t.enabled = false; });
         monoSocket.emit('voiceJoin', { uuid: (typeof myUuid !== 'undefined' ? myUuid : null), muted: true });
-        vs.uuidToSocket.forEach(function (sid, uuid) {
-          if (uuid && uuid !== myUuid && monoSocket.id && monoSocket.id < sid) createMonoPeer(uuid, true);
-        });
+        startMonoGate();
+        connectMonoPeers();
         renderMonoVoiceBtn();
         if (typeof Swal !== 'undefined') {
-          Swal.fire({ toast: true, position: 'top-end', showConfirmButton: false, timer: 2500, title: 'Voice on (muted) — hold 🎤 or SPACE to talk', icon: 'success' });
+          Swal.fire({ toast: true, position: 'top-end', showConfirmButton: false, timer: 2800, title: 'Voice joined — you can HEAR everyone. Click 🎤 for live mic or hold to talk.', icon: 'success' });
         }
+        return;
       }
-      // Already joined: talking is via push-to-talk (pointer/space handlers).
+      if (!vs.stream) {
+        const stream = await getMonoMic();
+        if (!stream) return;
+        vs.stream = stream;
+        vs.micLive = true;
+        vs.peers.forEach(function (pc, uuid) {
+          stream.getTracks().forEach(function (t) { try { pc.addTrack(t, stream); } catch (err) {} });
+          pc.createOffer()
+            .then(function (o) { return pc.setLocalDescription(o); })
+            .then(function () { monoSocket.emit('voiceOffer', { targetUuid: uuid, offer: pc.localDescription }); })
+            .catch(function () {});
+        });
+        startMonoGate();
+        applyMonoMuteState();
+        return;
+      }
+      // Joined with mic: click toggles persistent mic. Hearing unaffected.
+      vs.micLive = !vs.micLive;
+      applyMonoMuteState();
     });
+    hearBtn.addEventListener('click', function () {
+      if (!vs.joined) {
+        vs.joined = true;
+        vs.micLive = false;
+        vs.muted = true;
+        monoSocket.emit('voiceJoin', { uuid: (typeof myUuid !== 'undefined' ? myUuid : null), muted: true });
+        connectMonoPeers();
+        renderMonoVoiceBtn();
+        if (typeof Swal !== 'undefined') {
+          Swal.fire({ toast: true, position: 'top-end', showConfirmButton: false, timer: 2500, title: 'Listening only — you can hear everyone. Click 🎤 to enable mic.', icon: 'success' });
+        }
+        return;
+      }
+      vs.hearing = !vs.hearing;
+      vs.peers.forEach(function (pc) {
+        if (pc._audioEl) {
+          pc._audioEl.muted = !vs.hearing;
+          if (vs.hearing) { const pr = pc._audioEl.play(); if (pr && pr.catch) pr.catch(function () {}); }
+        }
+      });
+      renderMonoVoiceBtn();
+    });
+    let monoPttPressTimer = null;
     voiceBtn.addEventListener('pointerdown', function (e) {
-      if (vs.stream && !e.altKey) { monoPttActive = true; setMonoPtt(true); e.preventDefault(); }
+      if (vs.stream && !e.altKey) {
+        if (monoPttPressTimer) clearTimeout(monoPttPressTimer);
+        monoPttPressTimer = setTimeout(function () { setMonoPtt(true); }, 220);
+      }
     });
     ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (ev) {
       voiceBtn.addEventListener(ev, function () {
-        if (monoPttActive) { monoPttActive = false; setMonoPtt(false); }
+        if (monoPttPressTimer) { clearTimeout(monoPttPressTimer); monoPttPressTimer = null; }
+        if (monoPttActive) setMonoPtt(false);
       });
     });
     window.addEventListener('keydown', function (e) {
