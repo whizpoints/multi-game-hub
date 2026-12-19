@@ -73,14 +73,36 @@ socket.on('playSound', name => {
   }
 });
 
+let myRoomId = null;
+let authRefreshTried = false;
+
+function identifyPayload() {
+  return { persistentId: persistentId, name: myName, dbId: myDbId, roomId: myRoomId || undefined };
+}
+
 socket.on('connect', () => {
   if (myName) {
-    socket.emit('identify', { persistentId, name: myName, dbId: myDbId });
+    socket.emit('identify', identifyPayload());
   }
+});
+
+// Socket connected before login => handshake had no session cookie.
+// Reconnect so the new handshake carries the httpOnly session cookie, then
+// the connect handler re-emits identify. Without this the server rejects the
+// identity and the player never appears in the lobby (stuck on WAITING).
+socket.on('authRefreshRequired', () => {
+  if (authRefreshTried) {
+    toast('Session could not be verified. Please log in again.', 'warning');
+    return;
+  }
+  authRefreshTried = true;
+  socket.disconnect();
+  socket.connect();
 });
 
 socket.on('identityUpdated', (newId) => {
   persistentId = newId;
+  authRefreshTried = false;
 });
 
 function newGuestId() {
@@ -344,7 +366,13 @@ function applyAuthenticated(data) {
   $('auth-stats')?.classList.remove('hidden');
   $('stat-wins').textContent = data.wins ?? 0;
   $('stat-games').textContent = data.gamesPlayed ?? 0;
-  if (socket.connected) socket.emit('identify', { persistentId, name: myName, dbId: myDbId });
+  authRefreshTried = false;
+  // Reconnect so the socket handshake picks up the just-set session cookie;
+  // the 'connect' handler then emits identify automatically.
+  if (socket.connected) {
+    socket.disconnect();
+    socket.connect();
+  }
   showScreen('lobby');
   $('share-url').value = getShareUrl();
 }
@@ -501,7 +529,7 @@ window.addEventListener('load', async () => {
       localStorage.setItem('ludoName', guestName);
       localStorage.removeItem('ludoDbId');
       $('auth-stats')?.classList.add('hidden');
-      if (socket.connected) socket.emit('identify', { persistentId, name: guestName, dbId: null });
+      if (socket.connected) socket.emit('identify', { persistentId: persistentId, name: guestName, dbId: null, roomId: myRoomId || undefined });
       showScreen('lobby');
       $('share-url').value = getShareUrl();
       toast('Playing as Guest', 'info');
@@ -741,6 +769,7 @@ socket.on('lobbyUpdate', (data) => {
   const playersList = Array.isArray(data) ? data : data.players;
   const hostId = Array.isArray(data) ? (playersList[0]?.id) : data.hostId;
   if (hostId) currentHostId = hostId;
+  if (data && data.roomId) setMyRoom(data.roomId);
 
   myColors = playersList.filter(p => !p.isBot && !p.id.startsWith('bot_') && (p.id === persistentId || p.hostId === persistentId)).map(p => p.color);
 
@@ -817,6 +846,8 @@ socket.on('lobbyUpdate', (data) => {
           <div class="pubg-telemetry-row">
             <span>${CLIENT_ICONS.star} ${scoreVal} RP</span>
             <span>${CLIENT_ICONS.target} ${winRateVal}% WR</span>
+            <span class="player-ping" data-player-ping="${p.id}" style="color:${(p.ping||0) < 80 ? '#10b981' : (p.ping||0) < 150 ? '#f59e0b' : '#ef4444'};">📶 ${p.ping || 0}ms</span>
+            ${p.voiceAvailable ? `<span class="voice-badge-state" data-voice-for="${p.socketId}" style="color:#2563eb;">🎤${p.muted ? ' muted' : ''}</span>` : ''}
           </div>
 
           <div class="pubg-color-selector">
@@ -879,7 +910,7 @@ socket.on('lobbyUpdate', (data) => {
   }
 
   const amIInLobby = playersList.some(p => p.id === persistentId);
-  if (amIInLobby && playersList.length < 4) {
+  if ((amIInLobby || !!myName) && playersList.length < 4) {
     $('add-local-btn').classList.remove('hidden');
     if ($('add-bot-btn')) $('add-bot-btn').classList.remove('hidden');
   } else {
@@ -892,7 +923,9 @@ socket.on('lobbyUpdate', (data) => {
     $('waiting-text').textContent = `${playersList.length} players ready`;
   } else {
     $('start-btn').classList.add('hidden');
-    $('waiting-text').textContent = 'Waiting for more players…';
+    $('waiting-text').textContent = playersList.length === 1
+      ? 'Add a bot or local player, or share the link…'
+      : 'Waiting for squad to form…';
   }
 });
 
@@ -904,7 +937,7 @@ async function enterGame(data) {
   myColors = data.players.filter(p => !p.isBot && !p.id.startsWith('bot_') && (p.id === persistentId || p.hostId === persistentId)).map(p => p.color);
 
   try {
-    const res = await fetch('/api/board-config');
+    const res = await fetch('/api/board-config' + (myRoomId ? ('?roomId=' + encodeURIComponent(myRoomId)) : ''));
     boardConfig = await res.json();
   } catch (err) {
     console.warn('Could not fetch /api/board-config, using fallback:', err);
@@ -912,6 +945,12 @@ async function enterGame(data) {
   if (!boardConfig) boardConfig = {};
   if (data.basePos) boardConfig.basePos = data.basePos;
   if (data.triangleDefs) boardConfig.triangleDefs = data.triangleDefs;
+  // Per-room seat config wins over the shared fetch (concurrent matches).
+  if (data.colorStart) boardConfig.COLOR_START = data.colorStart;
+  if (data.homeColumns) boardConfig.HOME_COLUMNS = data.homeColumns;
+  if (data.cagePixels) boardConfig.CAGE_PIXELS = data.cagePixels;
+  if (data.homePixels) boardConfig.HOME_PIXELS = data.homePixels;
+  if (data.roomId) setMyRoom(data.roomId);
   const tokensCount = data.tokensPerPlayer || (data.tokens && Object.values(data.tokens)[0]?.length) || boardConfig.tokensPerPlayer || 4;
   boardConfig.tokensPerPlayer = tokensCount;
   if (currentGameState) currentGameState.tokensPerPlayer = tokensCount;
@@ -2355,3 +2394,321 @@ socket.on('gameRestarted', () => {
 });
 
 socket.on('errorMsg', msg => toast(msg, 'error'));
+
+// ══════════════════════════════════════════════════════════════════════════════
+//  MATCH ROOMS (up to 5 concurrent) · LATENCY HUD · VOICE CHAT (WebRTC mesh)
+// ══════════════════════════════════════════════════════════════════════════════
+function setMyRoom(roomId) {
+  if (!roomId) return;
+  myRoomId = roomId;
+  const label = 'Room: ' + roomId;
+  const a = $('my-room-label'); if (a) a.textContent = label;
+  const b = $('game-room-label'); if (b) b.textContent = label;
+  const sel = $('room-select');
+  if (sel && sel.value !== roomId) sel.value = roomId;
+}
+
+function renderRoomList(list) {
+  const sel = $('room-select');
+  if (!sel || !Array.isArray(list)) return;
+  const current = myRoomId;
+  sel.innerHTML = '';
+  list.forEach(function (r) {
+    const opt = document.createElement('option');
+    opt.value = r.roomId;
+    opt.textContent = r.roomId + ' — ' + r.players + '/' + r.maxPlayers + ' · ' + r.status;
+    sel.appendChild(opt);
+  });
+  if (current) sel.value = current;
+}
+
+socket.on('roomsList', renderRoomList);
+socket.on('roomJoined', function (data) {
+  if (!data) return;
+  const switched = myRoomId && data.roomId !== myRoomId;
+  setMyRoom(data.roomId);
+  renderRoomList(data.rooms || []);
+  if (switched) closeAllVoicePeers();
+  if (voiceState.stream) {
+    socket.emit('voiceJoin', { muted: voiceState.muted });
+    connectVoicePeers();
+  }
+});
+socket.on('roomLeft', function () { myRoomId = null; });
+
+function requireIdentity() {
+  if (!myName) { toast('Log in or continue as guest first', 'warning'); return false; }
+  return true;
+}
+
+$('refresh-rooms-btn')?.addEventListener('click', function () {
+  socket.emit('listRooms', renderRoomList);
+});
+$('room-select')?.addEventListener('change', function (e) {
+  if (!requireIdentity()) return;
+  const roomId = e.target.value;
+  if (!roomId || roomId === myRoomId) return;
+  closeAllVoicePeers();
+  socket.emit('joinRoom', { roomId: roomId, persistentId: persistentId, name: myName, dbId: myDbId });
+  toast('Joining ' + roomId + '…', 'info');
+});
+$('new-match-btn')?.addEventListener('click', function () {
+  if (!requireIdentity()) return;
+  closeAllVoicePeers();
+  socket.emit('createRoom', { persistentId: persistentId, name: myName, dbId: myDbId });
+  toast('Creating a new match room…', 'info');
+});
+
+// ── Latency ──
+function pingClass(ms) { return ms < 80 ? 'ping-good' : ms < 150 ? 'ping-mid' : 'ping-bad'; }
+function renderPing(ms) {
+  ['ping-hud', 'game-ping-hud'].forEach(function (id) {
+    const el = $(id);
+    if (!el) return;
+    el.textContent = '📶 ' + Math.round(ms) + 'ms';
+    el.classList.remove('ping-good', 'ping-mid', 'ping-bad');
+    el.classList.add(pingClass(ms));
+  });
+}
+async function measurePing() {
+  if (!socket.connected) return;
+  const t0 = performance.now();
+  try {
+    await socket.timeout(5000).emitWithAck('pingCheck');
+    const ms = Math.round(performance.now() - t0);
+    renderPing(ms);
+    socket.emit('pingReport', { ms: ms, playerId: persistentId });
+  } catch (e) {
+    renderPing(999);
+  }
+}
+setInterval(measurePing, 2000);
+setTimeout(measurePing, 800);
+
+socket.on('pingUpdate', function (data) {
+  if (!data) return;
+  document.querySelectorAll('[data-player-ping]').forEach(function (el) {
+    if (el.dataset.playerPing === data.playerId) {
+      el.textContent = '📶 ' + data.ms + 'ms';
+      el.style.color = data.ms < 80 ? '#10b981' : data.ms < 150 ? '#f59e0b' : '#ef4444';
+    }
+  });
+});
+
+// ── Voice chat (WebRTC mesh, STUN; TURN recommended for strict NATs) ──
+const voiceState = {
+  stream: null,
+  muted: false,
+  peers: new Map(),
+  speaking: false,
+  analyser: null,
+  speakTimer: null,
+  audioCtx: null
+};
+let lastLobbyPlayers = [];
+
+socket.on('lobbyUpdate', function (data) {
+  lastLobbyPlayers = Array.isArray(data) ? data : (data.players || []);
+  if (voiceState.stream) connectVoicePeers();
+});
+
+function voiceButtons() { return document.querySelectorAll('.voice-toggle-btn'); }
+function renderVoiceButtons() {
+  voiceButtons().forEach(function (b) {
+    b.classList.toggle('voice-on', !!voiceState.stream);
+    b.classList.toggle('voice-muted', !!voiceState.stream && voiceState.muted);
+    b.classList.toggle('voice-speaking', !!voiceState.stream && !voiceState.muted && voiceState.speaking);
+    b.textContent = !voiceState.stream ? '🎤 Voice Off' : (voiceState.muted ? '🔇 Muted' : '🎤 Voice On');
+    b.title = !voiceState.stream ? 'Enable microphone voice chat'
+      : voiceState.muted ? 'Click to unmute · Alt+Click to leave voice' : 'Click to mute · Alt+Click to leave voice';
+  });
+}
+
+function closeVoicePeer(remoteId) {
+  const entry = voiceState.peers.get(remoteId);
+  if (!entry) return;
+  try { entry.pc.close(); } catch (e) {}
+  if (entry.audio) entry.audio.remove();
+  voiceState.peers.delete(remoteId);
+}
+function closeAllVoicePeers() {
+  Array.from(voiceState.peers.keys()).forEach(closeVoicePeer);
+}
+
+function createVoicePeer(remoteId, initiator) {
+  if (!voiceState.stream || voiceState.peers.has(remoteId)) return null;
+  if (!window.RTCPeerConnection) return null;
+  const pc = new RTCPeerConnection({
+    iceServers: [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' }
+    ]
+  });
+  voiceState.stream.getTracks().forEach(function (t) { pc.addTrack(t, voiceState.stream); });
+  pc.onicecandidate = function (e) {
+    if (e.candidate) socket.emit('voiceIce', { targetSocketId: remoteId, candidate: e.candidate });
+  };
+  pc.ontrack = function (e) {
+    let entry = voiceState.peers.get(remoteId);
+    if (entry && entry.audio) { entry.audio.srcObject = e.streams[0]; return; }
+    const audio = document.createElement('audio');
+    audio.autoplay = true;
+    audio.dataset.voicePeer = remoteId;
+    audio.srcObject = e.streams[0];
+    document.body.appendChild(audio);
+    if (entry) entry.audio = audio;
+  };
+  const entry = { pc: pc, audio: null };
+  voiceState.peers.set(remoteId, entry);
+  if (initiator) {
+    pc.createOffer()
+      .then(function (offer) { return pc.setLocalDescription(offer); })
+      .then(function () { socket.emit('voiceOffer', { targetSocketId: remoteId, offer: pc.localDescription }); })
+      .catch(function () {});
+  }
+  return entry;
+}
+
+function connectVoicePeers() {
+  if (!voiceState.stream || !socket.id) return;
+  lastLobbyPlayers.forEach(function (p) {
+    if (!p.socketId || p.socketId === socket.id || !p.voiceAvailable) return;
+    // Glare avoidance: only the lexicographically smaller socket id initiates.
+    if (socket.id < p.socketId && !voiceState.peers.has(p.socketId)) createVoicePeer(p.socketId, true);
+  });
+}
+
+socket.on('voiceSignal', async function (data) {
+  if (!voiceState.stream || !data || !data.fromSocketId) return;
+  const remoteId = data.fromSocketId;
+  let entry = voiceState.peers.get(remoteId);
+  try {
+    if (data.type === 'offer' && data.offer) {
+      if (!entry) entry = createVoicePeer(remoteId, false);
+      if (!entry) return;
+      await entry.pc.setRemoteDescription(data.offer);
+      const answer = await entry.pc.createAnswer();
+      await entry.pc.setLocalDescription(answer);
+      socket.emit('voiceAnswer', { targetSocketId: remoteId, answer: entry.pc.localDescription });
+    } else if (data.type === 'answer' && data.answer && entry) {
+      await entry.pc.setRemoteDescription(data.answer);
+    } else if (data.type === 'ice' && data.candidate && entry) {
+      await entry.pc.addIceCandidate(data.candidate);
+    }
+  } catch (e) { /* signaling race; peer will renegotiate on next voiceState */ }
+});
+
+socket.on('voiceState', function (data) {
+  if (!data) return;
+  document.querySelectorAll('[data-voice-for="' + data.socketId + '"]').forEach(function (el) {
+    el.textContent = data.available ? ('🎤' + (data.muted ? ' muted' : '')) : '';
+  });
+  if (!data.available) { closeVoicePeer(data.socketId); return; }
+  if (voiceState.stream && data.socketId !== socket.id && socket.id && socket.id < data.socketId) {
+    createVoicePeer(data.socketId, true);
+  }
+});
+
+socket.on('voiceSpeaking', function (data) {
+  if (!data) return;
+  document.querySelectorAll('[data-voice-for="' + data.socketId + '"]').forEach(function (el) {
+    el.classList.toggle('voice-ring', !!data.speaking);
+  });
+});
+
+function startSpeakingDetection() {
+  if (voiceState.speakTimer) return;
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    voiceState.audioCtx = new Ctx();
+    const src = voiceState.audioCtx.createMediaStreamSource(voiceState.stream);
+    const analyser = voiceState.audioCtx.createAnalyser();
+    analyser.fftSize = 512;
+    src.connect(analyser);
+    voiceState.analyser = analyser;
+    const buf = new Uint8Array(analyser.fftSize);
+    voiceState.speakTimer = setInterval(function () {
+      analyser.getByteTimeDomainData(buf);
+      let sum = 0;
+      for (let i = 0; i < buf.length; i++) { const v = (buf[i] - 128) / 128; sum += v * v; }
+      const rms = Math.sqrt(sum / buf.length);
+      const speaking = rms > 0.02 && !voiceState.muted;
+      if (speaking !== voiceState.speaking) {
+        voiceState.speaking = speaking;
+        socket.emit('voiceSpeaking', { speaking: speaking });
+        renderVoiceButtons();
+      }
+    }, 200);
+  } catch (e) { /* speaking glow is optional */ }
+}
+
+function stopVoiceChat() {
+  if (voiceState.stream) {
+    voiceState.stream.getTracks().forEach(function (t) { t.stop(); });
+    voiceState.stream = null;
+  }
+  closeAllVoicePeers();
+  if (voiceState.speakTimer) { clearInterval(voiceState.speakTimer); voiceState.speakTimer = null; }
+  if (voiceState.audioCtx) { try { voiceState.audioCtx.close(); } catch (e) {} voiceState.audioCtx = null; }
+  voiceState.analyser = null;
+  voiceState.speaking = false;
+  voiceState.muted = false;
+  socket.emit('voiceLeave');
+  renderVoiceButtons();
+}
+
+async function toggleVoiceCycle() {
+  if (!voiceState.stream) {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      return toast('Voice chat is not supported in this browser', 'error');
+    }
+    try {
+      voiceState.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (e) {
+      return toast('Microphone permission denied — allow mic access to use voice chat', 'error');
+    }
+    voiceState.muted = false;
+    socket.emit('voiceJoin', { muted: false });
+    startSpeakingDetection();
+    connectVoicePeers();
+    renderVoiceButtons();
+    toast('Voice chat on — talk with your squad', 'success');
+    return;
+  }
+  if (!voiceState.muted) {
+    voiceState.muted = true;
+    voiceState.stream.getTracks().forEach(function (t) { t.enabled = false; });
+    socket.emit('voiceMute', { muted: true });
+    socket.emit('voiceSpeaking', { speaking: false });
+    voiceState.speaking = false;
+    renderVoiceButtons();
+    toast('Microphone muted', 'info');
+    return;
+  }
+  voiceState.muted = false;
+  voiceState.stream.getTracks().forEach(function (t) { t.enabled = true; });
+  socket.emit('voiceMute', { muted: false });
+  renderVoiceButtons();
+  toast('Microphone live', 'success');
+}
+
+voiceButtons().forEach(function (b) {
+  b.addEventListener('click', function (e) {
+    if (e.altKey && voiceState.stream) { stopVoiceChat(); toast('Voice chat off', 'info'); return; }
+    toggleVoiceCycle();
+  });
+});
+window.addEventListener('pagehide', function () {
+  if (voiceState.stream) socket.emit('voiceLeave');
+});
+socket.on('connect', function () {
+  socket.emit('listRooms', renderRoomList);
+  if (voiceState.stream) {
+    closeAllVoicePeers();
+    socket.emit('voiceJoin', { muted: voiceState.muted });
+    connectVoicePeers();
+  }
+  measurePing();
+});
+renderVoiceButtons();

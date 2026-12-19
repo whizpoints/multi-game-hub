@@ -3067,3 +3067,131 @@ socket.on('gameOver', (data) => {
         }
     });
 });
+
+
+// ══════════════════════════════════════════════════════════════════════════════
+//  ADD-ON: Monopoly latency HUD + voice chat (isolated; does not alter game logic)
+// ══════════════════════════════════════════════════════════════════════════════
+(function initMonopolyNetHud() {
+  try {
+    const monoSocket = socket;
+    if (!monoSocket || document.getElementById('mono-net-hud')) return;
+
+    const hud = document.createElement('div');
+    hud.id = 'mono-net-hud';
+    hud.style.cssText = 'position:fixed;right:12px;bottom:12px;z-index:9999;display:flex;gap:8px;align-items:center;';
+    hud.innerHTML = '<span id="mono-ping" style="font-weight:800;font-size:0.8rem;padding:6px 10px;border-radius:999px;background:#fff;border:1.5px solid #e2e8f0;color:#64748b;">📶 --ms</span>' +
+      '<button id="mono-voice-btn" type="button" title="Click: voice on · Click: mute · Alt+Click: leave" style="width:auto;padding:8px 14px;border-radius:999px;border:1.5px solid #cbd5e1;background:#fff;font-weight:800;cursor:pointer;">🎤 Voice Off</button>';
+    document.body.appendChild(hud);
+    const pingEl = document.getElementById('mono-ping');
+    const voiceBtn = document.getElementById('mono-voice-btn');
+
+    async function measureMonoPing() {
+      if (!monoSocket.connected) return;
+      const t0 = performance.now();
+      try {
+        await monoSocket.timeout(5000).emitWithAck('pingCheck');
+        const ms = Math.round(performance.now() - t0);
+        pingEl.textContent = '📶 ' + ms + 'ms';
+        pingEl.style.color = ms < 80 ? '#059669' : ms < 150 ? '#d97706' : '#dc2626';
+      } catch (e) { pingEl.textContent = '📶 --ms'; }
+    }
+    setInterval(measureMonoPing, 2000);
+    setTimeout(measureMonoPing, 800);
+
+    const vs = { stream: null, muted: false, peers: new Map(), uuidToSocket: new Map() };
+    function renderMonoVoiceBtn() {
+      voiceBtn.textContent = !vs.stream ? '🎤 Voice Off' : (vs.muted ? '🔇 Muted' : '🎤 Voice On');
+      voiceBtn.style.background = vs.stream ? '#10b981' : '#fff';
+      voiceBtn.style.color = vs.stream ? '#fff' : '#0f172a';
+    }
+    function closeMonoPeer(uuid) {
+      const pc = vs.peers.get(uuid);
+      if (!pc) return;
+      try { pc.close(); } catch (e) {}
+      vs.peers.delete(uuid);
+    }
+    function createMonoPeer(uuid, initiator) {
+      if (!vs.stream || vs.peers.has(uuid) || !window.RTCPeerConnection) return null;
+      const targetSocketId = vs.uuidToSocket.get(uuid);
+      if (!targetSocketId) return null;
+      const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] });
+      vs.stream.getTracks().forEach(function (t) { pc.addTrack(t, vs.stream); });
+      pc.onicecandidate = function (e) {
+        if (e.candidate) monoSocket.emit('voiceIce', { targetUuid: uuid, candidate: e.candidate });
+      };
+      pc.ontrack = function (e) {
+        const audio = document.createElement('audio');
+        audio.autoplay = true;
+        audio.srcObject = e.streams[0];
+        document.body.appendChild(audio);
+        pc._audioEl = audio;
+      };
+      vs.peers.set(uuid, pc);
+      if (initiator) {
+        pc.createOffer()
+          .then(function (o) { return pc.setLocalDescription(o); })
+          .then(function () { monoSocket.emit('voiceOffer', { targetUuid: uuid, offer: pc.localDescription }); })
+          .catch(function () {});
+      }
+      return pc;
+    }
+
+    monoSocket.on('voiceState', function (data) {
+      if (!data) return;
+      if (data.uuid && data.socketId) vs.uuidToSocket.set(data.uuid, data.socketId);
+      if (!data.available && data.uuid) { vs.uuidToSocket.delete(data.uuid); closeMonoPeer(data.uuid); }
+      if (data.available && vs.stream && data.uuid && data.uuid !== myUuid && monoSocket.id && monoSocket.id < data.socketId) {
+        createMonoPeer(data.uuid, true);
+      }
+    });
+
+    monoSocket.on('voiceSignal', async function (data) {
+      if (!vs.stream || !data || !data.fromUuid) return;
+      if (data.fromSocketId) vs.uuidToSocket.set(data.fromUuid, data.fromSocketId);
+      let pc = vs.peers.get(data.fromUuid);
+      try {
+        if (data.type === 'offer' && data.offer) {
+          if (!pc) pc = createMonoPeer(data.fromUuid, false);
+          if (!pc) return;
+          await pc.setRemoteDescription(data.offer);
+          const ans = await pc.createAnswer();
+          await pc.setLocalDescription(ans);
+          monoSocket.emit('voiceAnswer', { targetUuid: data.fromUuid, answer: pc.localDescription });
+        } else if (data.type === 'answer' && data.answer && pc) {
+          await pc.setRemoteDescription(data.answer);
+        } else if (data.type === 'ice' && data.candidate && pc) {
+          await pc.addIceCandidate(data.candidate);
+        }
+      } catch (e) {}
+    });
+
+    voiceBtn.addEventListener('click', async function (e) {
+      if (e.altKey && vs.stream) {
+        vs.stream.getTracks().forEach(function (t) { t.stop(); });
+        vs.stream = null; vs.muted = false;
+        vs.peers.forEach(function (pc) { try { pc.close(); } catch (err) {} if (pc._audioEl) pc._audioEl.remove(); });
+        vs.peers.clear();
+        monoSocket.emit('voiceLeave');
+        renderMonoVoiceBtn();
+        return;
+      }
+      if (!vs.stream) {
+        try { vs.stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+        catch (err) { Swal.fire('Notice', 'Microphone permission denied', 'warning'); return; }
+        vs.muted = false;
+        monoSocket.emit('voiceJoin', { uuid: (typeof myUuid !== 'undefined' ? myUuid : null), muted: false });
+        vs.uuidToSocket.forEach(function (sid, uuid) {
+          if (uuid && uuid !== myUuid && monoSocket.id && monoSocket.id < sid) createMonoPeer(uuid, true);
+        });
+        renderMonoVoiceBtn();
+        return;
+      }
+      vs.muted = !vs.muted;
+      vs.stream.getTracks().forEach(function (t) { t.enabled = !vs.muted; });
+      monoSocket.emit('voiceMute', { muted: vs.muted });
+      renderMonoVoiceBtn();
+    });
+    renderMonoVoiceBtn();
+  } catch (e) { /* HUD is optional; never break the game */ }
+})();

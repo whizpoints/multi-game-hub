@@ -1975,6 +1975,32 @@ th { color: var(--text-muted); font-weight: 600; font-size: 0.85rem; text-transf
   font-weight: 700 !important;
 }
 
+/* Rooms / latency / voice */
+.ping-hud {
+  font-weight: 800;
+  font-size: 0.82rem;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: #f8fafc;
+  border: 1.5px solid #e2e8f0;
+  color: #64748b;
+  white-space: nowrap;
+}
+.ping-hud.ping-good { color: #059669; border-color: #a7f3d0; background: #ecfdf5; }
+.ping-hud.ping-mid { color: #d97706; border-color: #fde68a; background: #fffbeb; }
+.ping-hud.ping-bad { color: #dc2626; border-color: #fecaca; background: #fef2f2; }
+.voice-toggle-btn.voice-on {
+  background: linear-gradient(135deg, #10b981, #059669) !important;
+  color: #fff !important;
+  border-color: #059669 !important;
+}
+.voice-toggle-btn.voice-speaking {
+  box-shadow: 0 0 0 3px rgba(16,185,129,0.45), 0 0 14px rgba(16,185,129,0.7) !important;
+}
+.voice-toggle-btn.voice-muted { opacity: 0.75; }
+.player-ping { font-weight: 700; }
+.voice-badge-state.voice-ring { text-shadow: 0 0 8px rgba(37,99,235,0.9); }
+
 @keyframes landingPulse {
   0% { transform: scale(0.94); opacity: 0.85; }
   100% { transform: scale(1.12); opacity: 1; }

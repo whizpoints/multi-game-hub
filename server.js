@@ -18,6 +18,7 @@ const sessions = require('./lib/sessions');
 const { checkAuthLimit } = require('./lib/ratelimit');
 const { getRandomBotName } = require('./botNames');
 
+
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server, {
@@ -227,7 +228,7 @@ ALL_LUDO_COLORS.forEach((color, idx) => {
 const HOME_CENTER = {row:7, col:7};
 const SAFE_SQUARES = [0, 8, 13, 21, 26, 34, 39, 47];
 
-function applyDynamicSeats() {
+function applyDynamicSeats(gs) {
   const basePos = { ...DEFAULT_BASE_POS };
   const triangleDefs = { ...DEFAULT_TRI_DEFS };
   
@@ -239,19 +240,19 @@ function applyDynamicSeats() {
     const seat = CORNER_SEATS[seatIdx];
     const c = p.color;
     
-    COLOR_START[c] = seat.start;
-    HOME_ENTRY_INDEX[c] = seat.homeEntry;
-    HOME_COLUMNS[c] = seat.homeColumns;
-    CAGE_PIXELS[c] = seat.cagePixels;
-    HOME_PIXELS[c] = seat.homePixels;
+    gs.colorStart[c] = seat.start;
+    gs.homeEntryIndex[c] = seat.homeEntry;
+    gs.homeColumns[c] = seat.homeColumns;
+    gs.cagePixels[c] = seat.cagePixels;
+    gs.homePixels[c] = seat.homePixels;
     basePos[c] = seat.basePos;
     triangleDefs[c] = seat.tri;
   });
 
-  return { basePos, triangleDefs };
+  return { basePos: basePos, triangleDefs: triangleDefs, colorStart: gs.colorStart, homeEntryIndex: gs.homeEntryIndex, homeColumns: gs.homeColumns, cagePixels: gs.cagePixels, homePixels: gs.homePixels };
 }
 
-function randomizeAndAssignPlayerColors() {
+function randomizeAndAssignPlayerColors(gs) {
   const activePids = gs.turnOrder.filter(pid => gs.players[pid] && (gs.players[pid].connected || gs.players[pid].isBot));
   if (activePids.length === 0) return;
 
@@ -274,7 +275,7 @@ function randomizeAndAssignPlayerColors() {
   });
 
   gs.turnOrder = activePids;
-  applyDynamicSeats();
+  applyDynamicSeats(gs);
 }
 
 // ── GAME STATE ───────────────────────────────────────────────────────────────
@@ -296,11 +297,50 @@ function freshGameState() {
     pausedFor: null,
     restartVotes: {},
     hostPersistentId: null,
-    hostSocketId: null
+    hostSocketId: null,
+    colorStart: Object.assign({}, COLOR_START),
+    homeEntryIndex: Object.assign({}, HOME_ENTRY_INDEX),
+    homeColumns: Object.assign({}, HOME_COLUMNS),
+    cagePixels: Object.assign({}, CAGE_PIXELS),
+    homePixels: Object.assign({}, HOME_PIXELS)
   };
 }
 
-let gs = freshGameState();
+// ── GAME STATE ───────────────────────────────────────────────────────────────
+const MAX_ROOMS = 5;
+const ludoRooms = new Map();
+let ludoRoomSeq = 0;
+function makeLudoRoom(id) {
+  return { id: id, gs: freshGameState(), sockets: new Set(), pingByPid: {}, voice: new Map(), createdAt: Date.now() };
+}
+function createLudoRoom() {
+  if (ludoRooms.size >= MAX_ROOMS) return null;
+  ludoRoomSeq += 1;
+  const room = makeLudoRoom('table-' + ludoRoomSeq);
+  ludoRooms.set(room.id, room);
+  return room;
+}
+function defaultLudoRoom() {
+  let room = ludoRooms.get('table-1');
+  if (!room) {
+    room = makeLudoRoom('table-1');
+    if (ludoRoomSeq < 1) ludoRoomSeq = 1;
+    ludoRooms.set(room.id, room);
+  }
+  return room;
+}
+const gs = defaultLudoRoom().gs;
+function emit(room, event, data) {
+  if (room && room.id) io.to(room.id).emit(event, data);
+}
+function roomList() {
+  return Array.from(ludoRooms.values()).map(function (r) {
+    return { roomId: r.id, players: r.gs.turnOrder.length, maxPlayers: 4, status: r.gs.status, hostId: r.gs.hostPersistentId };
+  });
+}
+function broadcastRoomsList() {
+  io.emit('roomsList', roomList());
+}
 
 // ── HELPERS ──────────────────────────────────────────────────────────────────
 function rollDice() { return crypto.randomInt(1, 7); }
@@ -373,12 +413,13 @@ function getPlayerPubgProfile(name, isBot, botTrait) {
   };
 }
 
-function stepToCommonIndex(color, step) {
+function stepToCommonIndex(gs, color, step) {
   if (step < 1 || step > 51) return null;
-  return (COLOR_START[color] + step - 1) % 52;
+  return (((gs && gs.colorStart && typeof gs.colorStart[color] === 'number') ? gs.colorStart[color] : COLOR_START[color]) + step - 1) % 52;
 }
 
-function playersArray() {
+function playersArray(room) {
+  const gs = room.gs;
   return gs.turnOrder.map(pid => {
     const p = gs.players[pid];
     if (!p) return null;
@@ -393,12 +434,17 @@ function playersArray() {
       hostId: p.hostId,
       isBot: isBot,
       isHost: (pid === gs.hostPersistentId),
+      socketId: p.socketId || null,
+      ping: (room.pingByPid && room.pingByPid[pid]) || 0,
+      muted: !!(p.socketId && room.voice.get(p.socketId) && room.voice.get(p.socketId).muted),
+      voiceAvailable: !!(p.socketId && room.voice.has(p.socketId)),
       ...pubg
     };
   }).filter(Boolean);
 }
 
-function emitLobbyUpdate() {
+function emitLobbyUpdate(room) {
+  const gs = room.gs;
   const currentHost = (gs.hostPersistentId && gs.players[gs.hostPersistentId]) 
     ? gs.hostPersistentId 
     : (gs.turnOrder.length > 0 ? gs.turnOrder[0] : null);
@@ -408,24 +454,25 @@ function emitLobbyUpdate() {
       gs.hostSocketId = gs.players[currentHost].socketId;
     }
   }
-  io.emit('lobbyUpdate', {
-    players: playersArray(),
+  emit(room, 'lobbyUpdate', {
+    players: playersArray(room),
     hostId: gs.hostPersistentId,
     tokensPerPlayer: gs.tokensPerPlayer,
-    enableBlockRule: gs.enableBlockRule
+    enableBlockRule: gs.enableBlockRule,
+    roomId: room.id
   });
 }
 
-function currentColor() {
+function currentColor(gs) {
   const pid = gs.turnOrder[gs.currentTurnIndex];
   return pid ? gs.players[pid]?.color : null;
 }
 
-function isPathBlocked(color, fromStep, toStep) {
+function isPathBlocked(gs, color, fromStep, toStep) {
   if (!gs.enableBlockRule) return false;
   
   for (let s = fromStep + 1; s <= Math.min(toStep, 51); s++) {
-    const ci = stepToCommonIndex(color, s);
+    const ci = stepToCommonIndex(gs, color, s);
     
     // Safe squares (Stars/Starts) have no restrictions or blocks!
     if (SAFE_SQUARES.includes(ci)) continue;
@@ -434,7 +481,7 @@ function isPathBlocked(color, fromStep, toStep) {
       if (c === color) continue;
       let count = 0;
       for (const t of gs.tokens[c]) {
-        if (t >= 1 && t <= 51 && stepToCommonIndex(c, t) === ci) count++;
+        if (t >= 1 && t <= 51 && stepToCommonIndex(gs, c, t) === ci) count++;
       }
       if (count >= 2) return true;
     }
@@ -442,7 +489,7 @@ function isPathBlocked(color, fromStep, toStep) {
   return false;
 }
 
-function getValidMoves(color, roll) {
+function getValidMoves(gs, color, roll) {
   const tokens = gs.tokens[color];
   const moves = [];
   for (let i = 0; i < gs.tokensPerPlayer; i++) {
@@ -452,7 +499,7 @@ function getValidMoves(color, roll) {
 
     if (step === 0) {
       if (roll === 6) {
-        if (!isPathBlocked(color, 0, 1)) {
+        if (!isPathBlocked(gs, color, 0, 1)) {
           canMove = true; newStep = 1;
         }
       }
@@ -460,11 +507,11 @@ function getValidMoves(color, roll) {
       const ns = step + roll;
       if (ns <= 57) {
         if (ns <= 51) {
-          if (!isPathBlocked(color, step, ns)) {
+          if (!isPathBlocked(gs, color, step, ns)) {
             canMove = true; newStep = ns;
           }
         } else {
-          if (!isPathBlocked(color, step, 51)) {
+          if (!isPathBlocked(gs, color, step, 51)) {
             canMove = true; newStep = ns;
           }
         }
@@ -479,7 +526,8 @@ function getValidMoves(color, roll) {
   return moves;
 }
 
-function performRoll(pid) {
+function performRoll(room, pid) {
+  const gs = room.gs;
   if (gs.status !== 'PLAYING') return;
   const currentPlayer = gs.players[pid];
   if (!currentPlayer || gs.hasRolled) return;
@@ -501,15 +549,15 @@ function performRoll(pid) {
       }
     }
     gs.consecutiveSixes = 0;
-    io.emit('diceResult', { roll, playerColor: currentPlayer.color, playerId: pid, validMoves: [], autoEndTurn: true });
-    io.emit('playSound', 'rollDice');
-    io.emit('penaltyTripleSix', { color: currentPlayer.color, penaltyToken, allTokens: gs.tokens });
-    setTimeout(() => nextTurn(), 1800);
+    emit(room, 'diceResult', { roll, playerColor: currentPlayer.color, playerId: pid, validMoves: [], autoEndTurn: true });
+    emit(room, 'playSound', 'rollDice');
+    emit(room, 'penaltyTripleSix', { color: currentPlayer.color, penaltyToken, allTokens: gs.tokens });
+    setTimeout(() => nextTurn(room), 1800);
     return;
   }
 
   const color = currentPlayer.color;
-  const moves = getValidMoves(color, roll);
+  const moves = getValidMoves(gs, color, roll);
   const anyValid = moves.some(m => m.canMove);
   const validOnly = moves.filter(m => m.canMove);
 
@@ -520,52 +568,52 @@ function performRoll(pid) {
 
   gs.awaitingTokenSelection = anyValid && !isAutoMove && !currentPlayer.isBot;
 
-  io.emit('diceResult', {
+  emit(room, 'diceResult', {
     roll,
     playerColor: color,
     playerId: pid,
     validMoves: validOnly,
     autoEndTurn: !anyValid
   });
-  io.emit('playSound', 'rollDice');
+  emit(room, 'playSound', 'rollDice');
 
   if (!anyValid) {
-    setTimeout(() => nextTurn(), 1500);
+    setTimeout(() => nextTurn(room), 1500);
   } else if (validOnly.length === 1 || allSamePosition) {
-    setTimeout(() => { executeMove(pid, validOnly[0].tokenIndex); }, 900);
+    setTimeout(() => { executeMove(room, pid, validOnly[0].tokenIndex); }, 900);
   } else if (currentPlayer.isBot) {
     setTimeout(() => {
-      const chosenMove = chooseUltraIntelligentBotMove(color, validOnly);
-      executeMove(pid, chosenMove.tokenIndex);
+      const chosenMove = chooseUltraIntelligentBotMove(gs, color, validOnly);
+      executeMove(room, pid, chosenMove.tokenIndex);
     }, 1200);
   }
 }
 
-function isCaptureMoveForAI(color, newStep) {
+function isCaptureMoveForAI(gs, color, newStep) {
   if (newStep < 1 || newStep > 51) return false;
-  const destCI = stepToCommonIndex(color, newStep);
+  const destCI = stepToCommonIndex(gs, color, newStep);
   if (SAFE_SQUARES.includes(destCI)) return false;
   for (const oc of Object.keys(gs.tokens)) {
     if (oc === color) continue;
-    const occ = gs.tokens[oc].filter(s => s >= 1 && s <= 51 && stepToCommonIndex(oc, s) === destCI);
+    const occ = gs.tokens[oc].filter(s => s >= 1 && s <= 51 && stepToCommonIndex(gs, oc, s) === destCI);
     if (occ.length === 1) return true;
   }
   return false;
 }
 
-function isTokenVulnerable(color, step) {
+function isTokenVulnerable(gs, color, step) {
   if (step < 1 || step > 51) return false;
-  const myCI = stepToCommonIndex(color, step);
+  const myCI = stepToCommonIndex(gs, color, step);
   if (SAFE_SQUARES.includes(myCI)) return false;
 
   for (const oc of Object.keys(gs.tokens)) {
     if (oc === color) continue;
     for (const os of gs.tokens[oc]) {
       if (os < 1 || os > 51) continue;
-      const enemyCI = stepToCommonIndex(oc, os);
+      const enemyCI = stepToCommonIndex(gs, oc, os);
       const dist = (myCI - enemyCI + 52) % 52;
       if (dist >= 1 && dist <= 6) {
-        if (!gs.enableBlockRule || !isPathBlocked(oc, os, os + dist)) {
+        if (!gs.enableBlockRule || !isPathBlocked(gs, oc, os, os + dist)) {
           return true;
         }
       }
@@ -574,16 +622,16 @@ function isTokenVulnerable(color, step) {
   return false;
 }
 
-function getStalkingScore(color, newStep) {
+function getStalkingScore(gs, color, newStep) {
   if (newStep < 1 || newStep > 51) return 0;
-  const myCI = stepToCommonIndex(color, newStep);
+  const myCI = stepToCommonIndex(gs, color, newStep);
   let totalStalk = 0;
 
   for (const oc of Object.keys(gs.tokens)) {
     if (oc === color) continue;
     for (const os of gs.tokens[oc]) {
       if (os < 1 || os > 51) continue;
-      const enemyCI = stepToCommonIndex(oc, os);
+      const enemyCI = stepToCommonIndex(gs, oc, os);
       const enemySafe = SAFE_SQUARES.includes(enemyCI);
       const dist = (enemyCI - myCI + 52) % 52;
       if (dist >= 1 && dist <= 6) {
@@ -598,7 +646,7 @@ function getStalkingScore(color, newStep) {
   return totalStalk;
 }
 
-function chooseUltraIntelligentBotMove(color, validMoves) {
+function chooseUltraIntelligentBotMove(gs, color, validMoves) {
   if (validMoves.length === 1) return validMoves[0];
 
   const scoredMoves = validMoves.map(move => {
@@ -607,14 +655,14 @@ function chooseUltraIntelligentBotMove(color, validMoves) {
     let score = 0;
 
     // 1. CAPTURE / STRIKE (Highest tactical priority)
-    const isCapture = isCaptureMoveForAI(color, newStep);
+    const isCapture = isCaptureMoveForAI(gs, color, newStep);
     if (isCapture) {
       score += 1600;
-      const destCI = stepToCommonIndex(color, newStep);
+      const destCI = stepToCommonIndex(gs, color, newStep);
       for (const oc of Object.keys(gs.tokens)) {
         if (oc === color) continue;
         for (const es of gs.tokens[oc]) {
-          if (es >= 1 && es <= 51 && stepToCommonIndex(oc, es) === destCI) {
+          if (es >= 1 && es <= 51 && stepToCommonIndex(gs, oc, es) === destCI) {
             score += Math.round(es * 15); // Bounty based on enemy track progress
           }
         }
@@ -636,8 +684,8 @@ function chooseUltraIntelligentBotMove(color, validMoves) {
     }
 
     // 4. EVASION & DANGER ASSESSMENT
-    const wasInDanger = isTokenVulnerable(color, currentStep);
-    const willBeInDanger = isTokenVulnerable(color, newStep);
+    const wasInDanger = isTokenVulnerable(gs, color, currentStep);
+    const willBeInDanger = isTokenVulnerable(gs, color, newStep);
 
     if (wasInDanger && !willBeInDanger) {
       score += 850; // Successfully fled danger
@@ -653,7 +701,7 @@ function chooseUltraIntelligentBotMove(color, validMoves) {
 
     // 5. LANDING ON SAFE SQUARES (Stars / Start positions)
     if (newStep >= 1 && newStep <= 51) {
-      const destCI = stepToCommonIndex(color, newStep);
+      const destCI = stepToCommonIndex(gs, color, newStep);
       if (SAFE_SQUARES.includes(destCI)) {
         score += 480;
       }
@@ -661,7 +709,7 @@ function chooseUltraIntelligentBotMove(color, validMoves) {
 
     // 6. STALKING PREY ("Follow users to capture them")
     if (newStep >= 1 && newStep <= 51) {
-      score += getStalkingScore(color, newStep);
+      score += getStalkingScore(gs, color, newStep);
     }
 
     // 7. SQUAD FORMATION / PACK MOVEMENT ("Rather be moving with 3 if following")
@@ -695,8 +743,8 @@ function chooseUltraIntelligentBotMove(color, validMoves) {
 
     // 8. BLOCKADE CREATION
     if (gs.enableBlockRule && newStep >= 1 && newStep <= 51) {
-      const destCI = stepToCommonIndex(color, newStep);
-      const myOtherTokens = gs.tokens[color].filter((s, idx) => idx !== tokenIndex && s >= 1 && s <= 51 && stepToCommonIndex(color, s) === destCI);
+      const destCI = stepToCommonIndex(gs, color, newStep);
+      const myOtherTokens = gs.tokens[color].filter((s, idx) => idx !== tokenIndex && s >= 1 && s <= 51 && stepToCommonIndex(gs, color, s) === destCI);
       if (myOtherTokens.length >= 1) {
         score += 420; // Impassable fortress!
       }
@@ -709,7 +757,8 @@ function chooseUltraIntelligentBotMove(color, validMoves) {
   return scoredMoves[0].move;
 }
 
-function startDisconnectTimer(pid) {
+function startDisconnectTimer(room, pid) {
+  const gs = room.gs;
   const p = gs.players[pid];
   if (!p) return;
   if (p.disconnectTimer) {
@@ -719,7 +768,8 @@ function startDisconnectTimer(pid) {
   // Bot takeover removed: match remains paused waiting for the human player to reconnect
 }
 
-function nextTurn() {
+function nextTurn(room) {
+  const gs = room.gs;
   if (gs.status !== 'PLAYING') return;
   if (gs.diceRoll !== 6) gs.consecutiveSixes = 0;
 
@@ -740,19 +790,20 @@ function nextTurn() {
   if (gs.players[nextPid] && !gs.players[nextPid].connected) {
     gs.status = 'PAUSED';
     gs.pausedFor = nextPid;
-    io.emit('gamePaused', { color: gs.players[nextPid].color, name: gs.players[nextPid].name });
-    startDisconnectTimer(nextPid);
+    emit(room, 'gamePaused', { color: gs.players[nextPid].color, name: gs.players[nextPid].name });
+    startDisconnectTimer(room, nextPid);
     return;
   }
 
-  io.emit('turnChanged', { color: currentColor(), name: gs.players[nextPid].name });
+  emit(room, 'turnChanged', { color: currentColor(gs), name: gs.players[nextPid].name });
   
   if (gs.players[nextPid].isBot) {
-    setTimeout(() => performRoll(nextPid), 1500);
+    setTimeout(() => performRoll(room, nextPid), 1500);
   }
 }
 
-function checkAllFinished(forceEnd = false) {
+function checkAllFinished(room, forceEnd = false) {
+  const gs = room.gs;
   let active = gs.turnOrder.filter(pid => !gs.rankings.find(r => r.playerId === pid));
   if (active.length <= 1 || forceEnd) {
     gs.status = 'FINISHED';
@@ -790,8 +841,8 @@ function checkAllFinished(forceEnd = false) {
       }
     }
     setTimeout(() => {
-      io.emit('playSound', 'winGame');
-      io.emit('gameOver', { rankings: gs.rankings });
+      emit(room, 'playSound', 'winGame');
+      emit(room, 'gameOver', { rankings: gs.rankings });
     }, 5500); // Wait 5.5s to let the playerFinished toast show
   }
 }
@@ -944,24 +995,28 @@ app.get('/api/analytics', (_req, res) => {
   res.json(db.getAnalyticsSummary());
 });
 
-app.get('/api/board-config', (_req, res) => {
-  const dynamicSeats = applyDynamicSeats();
+app.get('/api/board-config', (req, res) => {
+  const room = (req.query.roomId && ludoRooms.get(req.query.roomId)) || defaultLudoRoom();
+  const rgs = room.gs;
+  const dynamicSeats = applyDynamicSeats(rgs);
   res.json({
     COMMON_PATH,
-    COLOR_START,
-    HOME_ENTRY_INDEX,
-    HOME_COLUMNS,
-    HOME_CENTER,
-    SAFE_SQUARES,
-    CAGE_PIXELS,
-    HOME_PIXELS,
+    COLOR_START: rgs.colorStart,
+    HOME_ENTRY_INDEX: rgs.homeEntryIndex,
+    HOME_COLUMNS: rgs.homeColumns,
+    CAGE_PIXELS: rgs.cagePixels,
+    HOME_PIXELS: rgs.homePixels,
     basePos: dynamicSeats.basePos,
     triangleDefs: dynamicSeats.triangleDefs,
     ALL_LUDO_COLORS,
-    tokensPerPlayer: gs.tokensPerPlayer
+    roomId: room.id,
+    tokensPerPlayer: rgs.tokensPerPlayer
   });
 });
 
+app.get('/api/rooms', (_req, res) => {
+  res.json(roomList());
+});
 app.delete('/api/players/:id', async (req, res) => {
   const token = req.cookies && req.cookies[SESSION_COOKIE];
   const session = await sessions.getSession(token);
@@ -998,35 +1053,113 @@ io.on('connection', (socket) => {
   console.log(`+ socket ${socket.id}`);
 
   // ─── IDENTIFY (join / reconnect) ───
-  socket.on('identify', ({ persistentId, name, dbId }) => {
+  function leaveRoomInternal(sock, removePlayerEntry) {
+    const r = sock.data.room;
+    if (!r) return;
+    const g = r.gs;
+    if (removePlayerEntry) {
+      Object.keys(g.players).forEach(function (pid) {
+        const p = g.players[pid];
+        if (p && !p.isBot && ((p.socketIds && p.socketIds.includes(sock.id)) || p.socketId === sock.id)) {
+          delete g.players[pid];
+          g.turnOrder = g.turnOrder.filter(function (x) { return x !== pid; });
+          if (g.hostPersistentId === pid) {
+            g.hostPersistentId = g.turnOrder[0] || null;
+            g.hostSocketId = g.turnOrder[0] ? (g.players[g.turnOrder[0]] && g.players[g.turnOrder[0]].socketId) : null;
+          }
+        }
+      });
+    }
+    r.sockets.delete(sock.id);
+    r.voice.delete(sock.id);
+    sock.leave(r.id);
+    sock.data.room = null;
+    if (r.id !== 'table-1' && r.sockets.size === 0 && g.turnOrder.length === 0) {
+      ludoRooms.delete(r.id);
+    }
+    emitLobbyUpdate(r);
+    broadcastRoomsList();
+  }
+
+  function assignRoom(sock, requestedRoomId) {
+    if (requestedRoomId) {
+      const r = ludoRooms.get(requestedRoomId);
+      if (!r) return null;
+      if (r.gs.status === 'LOBBY' && r.gs.turnOrder.length < 4) return r;
+      return null;
+    }
+    for (const r of ludoRooms.values()) {
+      if (r.gs.status === 'LOBBY' && r.gs.turnOrder.length < 4) return r;
+    }
+    if (ludoRooms.size < MAX_ROOMS) return createLudoRoom();
+    return null;
+  }
+
+  function doIdentify(payload) {
+    const persistentId = payload && payload.persistentId;
+    const name = payload && payload.name;
+    const dbId = payload && payload.dbId;
+    const requestedRoomId = payload && payload.roomId;
     if (!persistentId || !name) return;
 
-    // Real DB identities require an authenticated 24h session.
-    if (!hasDbIdentityAccess(socket, dbId)) return;
-
-    // Check if we should merge with an existing dbId
-    let targetPid = persistentId;
-    if (dbId) {
-      const existingPid = Object.keys(gs.players).find(id => gs.players[id].dbId === dbId);
-      if (existingPid) targetPid = existingPid;
+    // The socket may have connected before login, so its handshake had no
+    // session cookie. Ask the client to reconnect (new handshake carries the
+    // cookie) instead of kicking them out of the lobby.
+    if (dbId && (!socket.session || Number(socket.session.playerId) !== Number(dbId))) {
+      return socket.emit('authRefreshRequired', { reason: 'stale-socket-session' });
     }
+
+    let existingRoom = null;
+    let existingPid = null;
+    for (const r of ludoRooms.values()) {
+      const found = Object.keys(r.gs.players).find(function (id) {
+        return id === persistentId || (dbId && r.gs.players[id].dbId === dbId);
+      });
+      if (found) { existingRoom = r; existingPid = found; break; }
+    }
+
+    if (requestedRoomId && existingRoom && existingRoom.id !== requestedRoomId) {
+      delete existingRoom.gs.players[existingPid];
+      existingRoom.gs.turnOrder = existingRoom.gs.turnOrder.filter(function (x) { return x !== existingPid; });
+      if (existingRoom.gs.hostPersistentId === existingPid) {
+        existingRoom.gs.hostPersistentId = existingRoom.gs.turnOrder[0] || null;
+        existingRoom.gs.hostSocketId = existingRoom.gs.turnOrder[0] ? (existingRoom.gs.players[existingRoom.gs.turnOrder[0]] && existingRoom.gs.players[existingRoom.gs.turnOrder[0]].socketId) : null;
+      }
+      emitLobbyUpdate(existingRoom);
+      existingRoom = null;
+      existingPid = null;
+    }
+
+    if (socket.data.room && requestedRoomId && socket.data.room.id !== requestedRoomId && !(existingRoom && existingRoom.id === requestedRoomId)) {
+      leaveRoomInternal(socket, true);
+      existingRoom = null;
+      existingPid = null;
+    }
+
+    const room = existingRoom || socket.data.room || assignRoom(socket, requestedRoomId);
+    if (!room) return socket.emit('errorMsg', 'All 5 Ludo matches are full. Please wait for a seat to open.');
+    const gs = room.gs;
+    socket.data.room = room;
+    room.sockets.add(socket.id);
+    socket.join(room.id);
+
+    const targetPid = existingPid || persistentId;
 
     if (gs.players[targetPid]) {
       const p = gs.players[targetPid];
       if (!p.socketIds) p.socketIds = [p.socketId].filter(Boolean);
       if (!p.socketIds.includes(socket.id)) p.socketIds.push(socket.id);
-      p.socketId = socket.id; // backward compatibility
+      p.socketId = socket.id;
       p.connected = true;
-      
-      // If a real player connects and takes over this slot, the host no longer controls them
+
       if (persistentId === targetPid || dbId === p.dbId) {
         if (p.hostId && p.hostId !== targetPid) {
           p.hostId = null;
         }
       }
 
-      // Tell the client what their actual in-game ID is (in case they merged into a local_UUID)
       socket.emit('identityUpdated', targetPid);
+      socket.emit('roomJoined', { roomId: room.id, rooms: roomList() });
 
       if (gs.hostPersistentId === targetPid) {
         gs.hostSocketId = socket.id;
@@ -1036,16 +1169,15 @@ io.on('connection', (socket) => {
       if (p.wasConvertedToBot) {
         p.isBot = false;
         p.wasConvertedToBot = false;
-        io.emit('errorMsg', `${p.name} reconnected and reclaimed their spot!`);
+        emit(room, 'errorMsg', p.name + ' reconnected and reclaimed their spot!');
       }
 
-      Object.keys(gs.players).forEach(id => {
+      Object.keys(gs.players).forEach(function (id) {
         if (gs.players[id].hostId === targetPid) {
           if (!gs.players[id].socketIds) gs.players[id].socketIds = [gs.players[id].socketId].filter(Boolean);
           if (!gs.players[id].socketIds.includes(socket.id)) gs.players[id].socketIds.push(socket.id);
           gs.players[id].socketId = socket.id;
           gs.players[id].connected = true;
-          
           if (gs.players[id].disconnectTimer) { clearTimeout(gs.players[id].disconnectTimer); gs.players[id].disconnectTimer = null; }
           if (gs.players[id].wasConvertedToBot) {
             gs.players[id].isBot = false;
@@ -1060,22 +1192,24 @@ io.on('connection', (socket) => {
         if (gs.pausedFor === targetPid || pausedPlayer.hostId === targetPid) {
           gs.status = 'PLAYING';
           gs.pausedFor = null;
-          io.emit('gameResumed');
-          
+          emit(room, 'gameResumed');
           if (pausedPlayer.isBot) {
-            setTimeout(() => performRoll(rollPid), 1500);
+            setTimeout(function () { performRoll(room, rollPid); }, 1500);
           }
         }
       }
 
-      emitLobbyUpdate();
+      emitLobbyUpdate(room);
+      broadcastRoomsList();
 
       const currentPid = gs.turnOrder[gs.currentTurnIndex];
       const turnObj = currentPid && gs.players[currentPid] ? { color: gs.players[currentPid].color, name: gs.players[currentPid].name } : null;
+      const seatData = applyDynamicSeats(gs);
 
       socket.emit('gameStateRecovery', {
+        roomId: room.id,
         status: gs.status,
-        players: playersArray(),
+        players: playersArray(room),
         tokens: gs.tokens,
         turn: turnObj,
         rankings: gs.rankings,
@@ -1085,7 +1219,13 @@ io.on('connection', (socket) => {
         diceRoll: gs.diceRoll,
         tokensPerPlayer: gs.tokensPerPlayer,
         hostId: gs.hostPersistentId,
-        validMoves: (gs.hasRolled && currentColor()) ? getValidMoves(currentColor(), gs.diceRoll).filter(m => m.canMove) : []
+        basePos: seatData.basePos,
+        triangleDefs: seatData.triangleDefs,
+        colorStart: seatData.colorStart,
+        homeColumns: seatData.homeColumns,
+        cagePixels: seatData.cagePixels,
+        homePixels: seatData.homePixels,
+        validMoves: (gs.hasRolled && currentColor(gs)) ? getValidMoves(gs, currentColor(gs), gs.diceRoll).filter(function (m) { return m.canMove; }) : []
       });
       return;
     }
@@ -1093,18 +1233,18 @@ io.on('connection', (socket) => {
     if (gs.status !== 'LOBBY') return socket.emit('errorMsg', 'Game in progress.');
     if (gs.turnOrder.length >= 4) return socket.emit('errorMsg', 'Lobby is full.');
 
-    const takenColors = gs.turnOrder.map(id => gs.players[id].color);
-    const assignedColor = COLORS.find(c => !takenColors.includes(c)) || COLORS[0];
+    const takenColors = gs.turnOrder.map(function (id) { return gs.players[id].color; });
+    const assignedColor = COLORS.find(function (c) { return !takenColors.includes(c); }) || COLORS[0];
 
     gs.players[persistentId] = {
       socketId: socket.id,
       socketIds: [socket.id],
       color: assignedColor,
-      name,
+      name: name,
       connected: true,
       dbId: dbId || null,
       hasVotedRestart: false,
-      hostId: null 
+      hostId: null
     };
     gs.turnOrder.push(persistentId);
 
@@ -1113,11 +1253,17 @@ io.on('connection', (socket) => {
       gs.hostSocketId = socket.id;
     }
 
-    emitLobbyUpdate();
+    socket.emit('roomJoined', { roomId: room.id, rooms: roomList() });
+    emitLobbyUpdate(room);
+    broadcastRoomsList();
     socket.emit('settingsUpdated', { tokensPerPlayer: gs.tokensPerPlayer });
-  });
+  }
+
+  socket.on('identify', doIdentify);
 
   socket.on('addLocalPlayer', ({ name, hostId, dbId }) => {
+    const room = socket.data.room; if (!room) return;
+    const gs = room.gs;
     if (gs.status !== 'LOBBY') return;
     if (gs.turnOrder.length >= 4) return socket.emit('errorMsg', 'Lobby is full.');
 
@@ -1144,30 +1290,36 @@ io.on('connection', (socket) => {
     };
     gs.turnOrder.push(localId);
 
-    emitLobbyUpdate();
+    emitLobbyUpdate(room);
   });
 
   socket.on('removePlayer', ({ playerId }) => {
+    const room = socket.data.room; if (!room) return;
+    const gs = room.gs;
     if (gs.status !== 'LOBBY') return;
     if (gs.players[playerId]) {
       delete gs.players[playerId];
       gs.turnOrder = gs.turnOrder.filter(id => id !== playerId);
-      emitLobbyUpdate();
+      emitLobbyUpdate(room);
     }
   });
 
   socket.on('changeColor', ({ playerId, newColor }) => {
+    const room = socket.data.room; if (!room) return;
+    const gs = room.gs;
     if (gs.status !== 'LOBBY') return;
     if (gs.players[playerId]) {
       const takenColors = gs.turnOrder.map(id => gs.players[id].color);
       if (!takenColors.includes(newColor) && COLORS.includes(newColor)) {
         gs.players[playerId].color = newColor;
-        emitLobbyUpdate();
+        emitLobbyUpdate(room);
       }
     }
   });
 
   function isSocketHost(socketId) {
+    const room = socket.data.room; if (!room) return false;
+    const gs = room.gs;
     if (socketId === gs.hostSocketId) return true;
     const pidsForSocket = Object.keys(gs.players).filter(id => 
       gs.players[id].socketId === socketId || 
@@ -1182,6 +1334,8 @@ io.on('connection', (socket) => {
 
   // ─── UPDATE SETTINGS ───
   socket.on('updateSettings', (settings) => {
+    const room = socket.data.room; if (!room) return;
+    const gs = room.gs;
     if (gs.status !== 'LOBBY') return;
     if (!isSocketHost(socket.id)) return; 
     
@@ -1191,13 +1345,15 @@ io.on('connection', (socket) => {
     if (settings && settings.enableBlockRule !== undefined) {
       gs.enableBlockRule = !!settings.enableBlockRule;
     }
-    io.emit('settingsUpdated', { 
+    emit(room, 'settingsUpdated', { 
       tokensPerPlayer: gs.tokensPerPlayer,
       enableBlockRule: gs.enableBlockRule
     });
   });
 
     socket.on('addBot', () => {
+    const room = socket.data.room; if (!room) return;
+    const gs = room.gs;
     if (gs.status !== 'LOBBY') return;
     if (gs.turnOrder.length >= 4) return socket.emit('errorMsg', 'Lobby is full.');
 
@@ -1221,11 +1377,13 @@ io.on('connection', (socket) => {
       isBot: true
     };
     gs.turnOrder.push(botId);
-    emitLobbyUpdate();
+    emitLobbyUpdate(room);
   });
 
   // ─── START GAME ───
   socket.on('startGame', (settings) => {
+    const room = socket.data.room; if (!room) return;
+    const gs = room.gs;
     if (gs.status !== 'LOBBY' || gs.turnOrder.length < 2) return;
     if (!isSocketHost(socket.id)) return;
 
@@ -1239,7 +1397,7 @@ io.on('connection', (socket) => {
     }
 
     // Randomize colors and seats on every game start!
-    randomizeAndAssignPlayerColors();
+    randomizeAndAssignPlayerColors(gs);
 
     gs.status = 'PLAYING';
     gs.currentTurnIndex = 0;
@@ -1248,23 +1406,30 @@ io.on('connection', (socket) => {
       gs.tokens[gs.players[pid].color] = Array(gs.tokensPerPlayer).fill(0);
     }
     const currentPid = gs.turnOrder[0];
-    const boardSeatData = applyDynamicSeats();
-    io.emit('gameStarted', {
-      players: playersArray(),
+    const boardSeatData = applyDynamicSeats(gs);
+    emit(room, 'gameStarted', {
+      players: playersArray(room),
       tokens: gs.tokens,
       turn: { color: gs.players[currentPid].color, name: gs.players[currentPid].name },
       tokensPerPlayer: gs.tokensPerPlayer,
       basePos: boardSeatData.basePos,
       triangleDefs: boardSeatData.triangleDefs,
+      colorStart: boardSeatData.colorStart,
+      homeColumns: boardSeatData.homeColumns,
+      cagePixels: boardSeatData.cagePixels,
+      homePixels: boardSeatData.homePixels,
+      roomId: room.id,
       hostId: gs.hostPersistentId
     });
-    io.emit('turnChanged', { color: currentColor(), name: gs.players[currentPid].name });
+    emit(room, 'turnChanged', { color: currentColor(gs), name: gs.players[currentPid].name });
     if (gs.players[currentPid].isBot) {
-      setTimeout(() => performRoll(currentPid), 1500);
+      setTimeout(() => performRoll(room, currentPid), 1500);
     }
   });
 
   socket.on('rollDice', () => {
+    const room = socket.data.room; if (!room) return;
+    const gs = room.gs;
     if (gs.status !== 'PLAYING') return;
     const currentPid = gs.turnOrder[gs.currentTurnIndex];
     const currentPlayer = gs.players[currentPid];
@@ -1273,11 +1438,13 @@ io.on('connection', (socket) => {
                     (currentPlayer.socketIds && currentPlayer.socketIds.includes(socket.id)) ||
                     (currentPlayer.hostId && !currentPlayer.isBot && (gs.players[currentPlayer.hostId]?.socketId === socket.id || gs.players[currentPlayer.hostId]?.socketIds?.includes(socket.id)));
     if (!isOwner) return;
-    performRoll(currentPid);
+    performRoll(room, currentPid);
   });
 
   // ─── SELECT TOKEN ───
   socket.on('selectToken', ({ tokenIndex }) => {
+    const room = socket.data.room; if (!room) return;
+    const gs = room.gs;
     if (gs.status !== 'PLAYING') return;
     const currentPid = gs.turnOrder[gs.currentTurnIndex];
     const currentPlayer = gs.players[currentPid];
@@ -1288,10 +1455,12 @@ io.on('connection', (socket) => {
     if (!isOwner) return;
     if (!gs.hasRolled || !gs.awaitingTokenSelection) return;
     
-    executeMove(currentPid, tokenIndex);
+    executeMove(room, currentPid, tokenIndex);
   });
 
   function startLudoMatchDirectly() {
+    const room = socket.data.room; if (!room) return;
+    const gs = room.gs;
     if (gs.turnOrder.length < 2) {
       returnLudoToLobby();
       return;
@@ -1314,31 +1483,38 @@ io.on('connection', (socket) => {
       }
     }
 
-    randomizeAndAssignPlayerColors();
+    randomizeAndAssignPlayerColors(gs);
 
     gs.status = 'PLAYING';
     gs.currentTurnIndex = 0;
     const currentPid = gs.turnOrder[0];
-    const boardSeatData = applyDynamicSeats();
+    const boardSeatData = applyDynamicSeats(gs);
 
-    io.emit('gameStarted', {
-      players: playersArray(),
+    emit(room, 'gameStarted', {
+      players: playersArray(room),
       tokens: gs.tokens,
       turn: { color: gs.players[currentPid].color, name: gs.players[currentPid].name },
       tokensPerPlayer: gs.tokensPerPlayer,
       basePos: boardSeatData.basePos,
       triangleDefs: boardSeatData.triangleDefs,
+      colorStart: boardSeatData.colorStart,
+      homeColumns: boardSeatData.homeColumns,
+      cagePixels: boardSeatData.cagePixels,
+      homePixels: boardSeatData.homePixels,
+      roomId: room.id,
       hostId: gs.hostPersistentId
     });
 
-    io.emit('turnChanged', { color: currentColor(), name: gs.players[currentPid].name });
+    emit(room, 'turnChanged', { color: currentColor(gs), name: gs.players[currentPid].name });
 
     if (gs.players[currentPid].isBot) {
-      setTimeout(() => performRoll(currentPid), 1500);
+      setTimeout(() => performRoll(room, currentPid), 1500);
     }
   }
 
   function returnLudoToLobby() {
+    const room = socket.data.room; if (!room) return;
+    const gs = room.gs;
     gs.restartProposal = null;
     const oldPlayers = { ...gs.players };
     const oldOrder = [...gs.turnOrder];
@@ -1360,12 +1536,14 @@ io.on('connection', (socket) => {
       }
     });
 
-    io.emit('gameRestarted');
-    emitLobbyUpdate();
+    emit(room, 'gameRestarted');
+    emitLobbyUpdate(room);
   }
 
   // ─── START NEW GAME / RESTART (LUDO) ───
   socket.on('restartGame', () => {
+    const room = socket.data.room; if (!room) return;
+    const gs = room.gs;
     const pidsForSocket = Object.keys(gs.players).filter(id => gs.players[id].socketIds?.includes(socket.id) || gs.players[id].socketId === socket.id);
     if (pidsForSocket.length === 0) return;
     const isHost = isSocketHost(socket.id);
@@ -1376,7 +1554,7 @@ io.on('connection', (socket) => {
       if (!gs.restartProposal) {
         gs.restartProposal = { votes: {} };
         const proposerName = gs.players[pidsForSocket[0]]?.name || 'A player';
-        socket.broadcast.emit('showRestartPrompt', { proposerName });
+        socket.to(room.id).emit('showRestartPrompt', { proposerName });
       }
       pidsForSocket.forEach(pid => gs.restartProposal.votes[pid] = true);
       checkRestart();
@@ -1385,11 +1563,15 @@ io.on('connection', (socket) => {
 
   // ─── QUIT / RETURN TO LOBBY (LUDO) ───
   socket.on('quitToLobby', () => {
+    const room = socket.data.room; if (!room) return;
+    const gs = room.gs;
     returnLudoToLobby();
   });
 
   // ─── PROPOSE RESTART ───
   socket.on('proposeRestart', () => {
+    const room = socket.data.room; if (!room) return;
+    const gs = room.gs;
     const pidsForSocket = Object.keys(gs.players).filter(id => gs.players[id].socketId === socket.id || gs.players[id].socketIds?.includes(socket.id));
     if (pidsForSocket.length === 0) return;
     
@@ -1401,7 +1583,7 @@ io.on('connection', (socket) => {
     if (!gs.restartProposal) {
       gs.restartProposal = { votes: {} };
       const proposerName = gs.players[pidsForSocket[0]]?.name || 'A player';
-      socket.broadcast.emit('showRestartPrompt', { proposerName });
+      socket.to(room.id).emit('showRestartPrompt', { proposerName });
     }
     
     pidsForSocket.forEach(pid => gs.restartProposal.votes[pid] = true);
@@ -1409,6 +1591,8 @@ io.on('connection', (socket) => {
   });
 
   socket.on('acceptRestart', () => {
+    const room = socket.data.room; if (!room) return;
+    const gs = room.gs;
     if (!gs.restartProposal) return;
     const pidsForSocket = Object.keys(gs.players).filter(id => gs.players[id].socketId === socket.id || gs.players[id].socketIds?.includes(socket.id));
     pidsForSocket.forEach(pid => gs.restartProposal.votes[pid] = true);
@@ -1416,16 +1600,20 @@ io.on('connection', (socket) => {
   });
 
   socket.on('declineRestart', () => {
+    const room = socket.data.room; if (!room) return;
+    const gs = room.gs;
     gs.restartProposal = null;
-    io.emit('restartDeclined');
+    emit(room, 'restartDeclined');
   });
 
   function checkRestart() {
+    const room = socket.data.room; if (!room) return;
+    const gs = room.gs;
     if (!gs.restartProposal) return;
     const connectedSockets = new Set(Object.values(gs.players).filter(p => p.connected).map(p => p.socketId));
     const votedSockets = new Set(Object.keys(gs.restartProposal.votes).map(pid => gs.players[pid]?.socketId));
     
-    io.emit('restartVoteUpdate', { votes: votedSockets.size, total: connectedSockets.size });
+    emit(room, 'restartVoteUpdate', { votes: votedSockets.size, total: connectedSockets.size });
 
     if (votedSockets.size === connectedSockets.size && connectedSockets.size > 0) {
       startLudoMatchDirectly();
@@ -1433,13 +1621,17 @@ io.on('connection', (socket) => {
   }
 
   socket.on('forceEndGame', () => {
+    const room = socket.data.room; if (!room) return;
+    const gs = room.gs;
     if (gs.status !== 'PLAYING') return;
     if (isSocketHost(socket.id)) {
-      checkAllFinished(true);
+      checkAllFinished(room, true);
     }
   });
 
   socket.on('forceRestart', () => {
+    const room = socket.data.room; if (!room) return;
+    const gs = room.gs;
     if (gs.status !== 'PLAYING' && gs.status !== 'FINISHED') return;
     if (isSocketHost(socket.id)) {
       startLudoMatchDirectly();
@@ -1448,10 +1640,112 @@ io.on('connection', (socket) => {
 
   // ─── DISCONNECT ───
   socket.on('playerEmote', (data) => {
-    io.emit('playerEmote', data);
+    const room = socket.data.room; if (!room) return;
+    const gs = room.gs;
+    emit(room, 'playerEmote', data);
   });
 
+    // ─── ROOMS (up to 5 concurrent matches) ───
+  socket.on('listRooms', (cb) => {
+    const list = roomList();
+    if (typeof cb === 'function') cb(list);
+    socket.emit('roomsList', list);
+  });
+
+  socket.on('createRoom', (payload) => {
+    const identity = payload || {};
+    leaveRoomInternal(socket, true);
+    const room = createLudoRoom();
+    if (!room) return socket.emit('errorMsg', 'Maximum of 5 concurrent matches reached.');
+    doIdentify({ persistentId: identity.persistentId, name: identity.name, dbId: identity.dbId, roomId: room.id });
+  });
+
+  socket.on('joinRoom', (payload) => {
+    const roomId = payload && payload.roomId;
+    if (!roomId || !payload.persistentId || !payload.name) return;
+    if (socket.data.room && socket.data.room.id === roomId) {
+      return socket.emit('roomJoined', { roomId: roomId, rooms: roomList() });
+    }
+    leaveRoomInternal(socket, true);
+    doIdentify({ persistentId: payload.persistentId, name: payload.name, dbId: payload.dbId, roomId: roomId });
+  });
+
+  socket.on('leaveRoom', () => {
+    leaveRoomInternal(socket, true);
+    socket.emit('roomLeft', {});
+  });
+
+  // ─── LATENCY ───
+  socket.on('pingCheck', (cb) => {
+    if (typeof cb === 'function') cb(Date.now());
+  });
+
+  socket.on('pingReport', (data) => {
+    const room = socket.data.room;
+    if (!room || !data) return;
+    let pid = data.playerId;
+    if (!pid) {
+      pid = Object.keys(room.gs.players).find(function (id) {
+        const p = room.gs.players[id];
+        return p && ((p.socketIds && p.socketIds.includes(socket.id)) || p.socketId === socket.id);
+      });
+    }
+    if (pid && room.gs.players[pid]) {
+      const ms = Math.max(0, Math.round(Number(data.ms) || 0));
+      room.pingByPid[pid] = ms;
+      emit(room, 'pingUpdate', { playerId: pid, ms: ms });
+    }
+  });
+
+  // ─── VOICE CHAT (WebRTC signaling relay, room-scoped) ───
+  socket.on('voiceJoin', (data) => {
+    const room = socket.data.room;
+    if (!room) return;
+    room.voice.set(socket.id, { muted: !!(data && data.muted) });
+    emit(room, 'voiceState', { socketId: socket.id, available: true, muted: !!(data && data.muted) });
+    emitLobbyUpdate(room);
+  });
+
+  socket.on('voiceLeave', () => {
+    const room = socket.data.room;
+    if (!room) return;
+    room.voice.delete(socket.id);
+    emit(room, 'voiceState', { socketId: socket.id, available: false, muted: false });
+    emitLobbyUpdate(room);
+  });
+
+  socket.on('voiceMute', (data) => {
+    const room = socket.data.room;
+    if (!room) return;
+    const muted = !!(data && data.muted);
+    const entry = room.voice.get(socket.id) || {};
+    entry.muted = muted;
+    room.voice.set(socket.id, entry);
+    emit(room, 'voiceState', { socketId: socket.id, available: true, muted: muted });
+  });
+
+  socket.on('voiceSpeaking', (data) => {
+    const room = socket.data.room;
+    if (!room) return;
+    socket.to(room.id).emit('voiceSpeaking', { socketId: socket.id, speaking: !!(data && data.speaking) });
+  });
+
+  function relayVoiceSignal(type, data) {
+    const room = socket.data.room;
+    if (!room || !data || !data.targetSocketId) return;
+    if (!room.sockets.has(data.targetSocketId)) return;
+    const payload = Object.assign({}, data, { type: type, fromSocketId: socket.id });
+    delete payload.targetSocketId;
+    socket.to(data.targetSocketId).emit('voiceSignal', payload);
+  }
+
+  socket.on('voiceOffer', (data) => relayVoiceSignal('offer', data));
+  socket.on('voiceAnswer', (data) => relayVoiceSignal('answer', data));
+  socket.on('voiceIce', (data) => relayVoiceSignal('ice', data));
+
   socket.on('disconnect', () => {
+    const room = socket.data.room; if (!room) return;
+    const gs = room.gs;
     const pids = Object.keys(gs.players).filter(id => gs.players[id].socketIds?.includes(socket.id) || gs.players[id].socketId === socket.id);
     pids.forEach(pid => {
       console.log(`- socket ${socket.id}  (${gs.players[pid].name})`);
@@ -1464,49 +1758,56 @@ io.on('connection', (socket) => {
         if (gs.status === 'PLAYING' && gs.turnOrder[gs.currentTurnIndex] === pid) {
           gs.status = 'PAUSED';
           gs.pausedFor = pid;
-          io.emit('gamePaused', { color: gs.players[pid].color, name: gs.players[pid].name });
-          startDisconnectTimer(pid);
+          emit(room, 'gamePaused', { color: gs.players[pid].color, name: gs.players[pid].name });
+          startDisconnectTimer(room, pid);
         }
       }
     });
-    if (pids.length > 0) emitLobbyUpdate();
+    room.sockets.delete(socket.id);
+    room.voice.delete(socket.id);
+    emit(room, 'voiceState', { socketId: socket.id, available: false, muted: false });
+    socket.leave(room.id);
+    if (pids.length > 0) emitLobbyUpdate(room);
+    if (room.id !== 'table-1' && room.sockets.size === 0 && room.gs.turnOrder.length === 0) ludoRooms.delete(room.id);
+    broadcastRoomsList();
   });
 });
 
 // ── Move execution ────────
-function executeMove(pid, tokenIndex) {
+function executeMove(room, pid, tokenIndex) {
+  const gs = room.gs;
   if (gs.status !== 'PLAYING') return;
   if (!gs.players[pid]) return;
   if (gs.turnOrder[gs.currentTurnIndex] !== pid) return;
   const color = gs.players[pid].color;
   const roll = gs.diceRoll;
   if (!roll) return;
-  const moves = getValidMoves(color, roll);
+  const moves = getValidMoves(gs, color, roll);
   const move = moves.find(m => m.tokenIndex === tokenIndex && m.canMove);
   if (!move) return;
 
   const fromStep = gs.tokens[color][tokenIndex];
   gs.tokens[color][tokenIndex] = move.newStep;
   gs.lastMovedToken = { color, index: tokenIndex };
-  io.emit('playSound', 'moveToken');
+  emit(room, 'playSound', 'moveToken');
   gs.awaitingTokenSelection = false;
 
   let captured = null;
   let bonusRoll = false;
 
   if (move.newStep >= 1 && move.newStep <= 51) {
-    const destCI = stepToCommonIndex(color, move.newStep);
+    const destCI = stepToCommonIndex(gs, color, move.newStep);
     if (!SAFE_SQUARES.includes(destCI)) {
       for (const oc of Object.keys(gs.tokens)) {
         if (oc === color) continue;
         const occ = [];
         gs.tokens[oc].forEach((s, i) => {
-          if (s >= 1 && s <= 51 && stepToCommonIndex(oc, s) === destCI) occ.push(i);
+          if (s >= 1 && s <= 51 && stepToCommonIndex(gs, oc, s) === destCI) occ.push(i);
         });
         if (occ.length === 1) {
           gs.tokens[oc][occ[0]] = 0;
           captured = { color: oc, tokenIndex: occ[0] };
-          io.emit('playSound', 'captureToken');
+          emit(room, 'playSound', 'captureToken');
           bonusRoll = true;
           if (gs.players[pid]?.dbId) try { db.incrementStat(gs.players[pid].dbId, 'kills'); } catch(e){}
         }
@@ -1517,19 +1818,19 @@ function executeMove(pid, tokenIndex) {
   let reachedHome = false;
   if (move.newStep === 57) {
     reachedHome = true;
-    io.emit('playSound', 'homeToken');
+    emit(room, 'playSound', 'homeToken');
     bonusRoll = true;
     if (gs.players[pid]?.dbId) try { db.incrementStat(gs.players[pid].dbId, 'tokens_home'); } catch(e){}
     if (gs.tokens[color].every(s => s === 57)) {
       gs.rankings.push({ playerId: pid, color, name: gs.players[pid].name, rank: gs.rankings.length + 1 });
-      io.emit('playerFinished', { color, name: gs.players[pid].name, rank: gs.rankings.length, playerId: pid });
-      checkAllFinished();
+      emit(room, 'playerFinished', { color, name: gs.players[pid].name, rank: gs.rankings.length, playerId: pid });
+      checkAllFinished(room);
     }
   }
 
   if (roll === 6) bonusRoll = true;
 
-  io.emit('tokenMoved', {
+  emit(room, 'tokenMoved', {
     color,
     tokenIndex,
     fromStep,
@@ -1550,13 +1851,13 @@ function executeMove(pid, tokenIndex) {
     gs.awaitingTokenSelection = false;
     gs.diceRoll = null;
     setTimeout(() => {
-      io.emit('bonusRoll', { color });
+      emit(room, 'bonusRoll', { color });
       if (gs.players[pid].isBot) {
-        setTimeout(() => performRoll(pid), 1000);
+        setTimeout(() => performRoll(room, pid), 1000);
       }
     }, turnDelay);
   } else {
-    setTimeout(() => nextTurn(), turnDelay);
+    setTimeout(() => nextTurn(room), turnDelay);
   }
 }
 
@@ -3632,7 +3933,39 @@ monopolyIo.on('connection', (socket) => {
     monopolyIo.emit('playerEmote', data);
   });
 
+  // ─── VOICE + LATENCY RELAY (Monopoly shares the single table) ───
+  socket.on('pingCheck', (cb) => {
+    if (typeof cb === 'function') cb(Date.now());
+  });
+
+  function relayMonopolyVoice(type, data) {
+    if (!data) return;
+    let targetSocketId = data.targetSocketId;
+    if (!targetSocketId && data.targetUuid) {
+      for (const s of monopolyIo.sockets.sockets.values()) {
+        if (s.voiceUuid === data.targetUuid) { targetSocketId = s.id; break; }
+      }
+    }
+    if (!targetSocketId) return;
+    const payload = Object.assign({}, data, { type: type, fromSocketId: socket.id, fromUuid: socket.voiceUuid || null });
+    delete payload.targetSocketId;
+    delete payload.targetUuid;
+    monopolyIo.to(targetSocketId).emit('voiceSignal', payload);
+  }
+
+  socket.on('voiceOffer', (data) => relayMonopolyVoice('offer', data));
+  socket.on('voiceAnswer', (data) => relayMonopolyVoice('answer', data));
+  socket.on('voiceIce', (data) => relayMonopolyVoice('ice', data));
+  socket.on('voiceJoin', (data) => {
+    socket.voiceUuid = (data && data.uuid) || socket.uuid || null;
+    monopolyIo.emit('voiceState', { socketId: socket.id, uuid: socket.voiceUuid, available: true, muted: !!(data && data.muted) });
+  });
+  socket.on('voiceLeave', () => monopolyIo.emit('voiceState', { socketId: socket.id, available: false, muted: false }));
+  socket.on('voiceMute', (data) => monopolyIo.emit('voiceState', { socketId: socket.id, available: true, muted: !!(data && data.muted) }));
+  socket.on('voiceSpeaking', (data) => socket.broadcast.emit('voiceSpeaking', { socketId: socket.id, speaking: !!(data && data.speaking) }));
+
   socket.on('disconnect', () => {
+    monopolyIo.emit('voiceState', { socketId: socket.id, available: false, muted: false });
     if (socket.uuid && monopolyState.players[socket.uuid]) {
         monopolyState.players[socket.uuid].online = false;
         if (monopolyState.host === socket.uuid) {
