@@ -1086,11 +1086,44 @@ app.get('/api/rooms', (_req, res) => {
   res.json(roomList());
 });
 
-// WebRTC ICE config for voice chat. Set TURN_URLS (comma-separated),
-// TURN_USERNAME and TURN_CREDENTIAL in the environment for production TURN
-// (e.g. Cloudflare Realtime / Twilio / Metered). Without them we fall back
-// to public STUN + the shared Metered OpenRelay TURN (best-effort).
-app.get('/api/ice-config', (_req, res) => {
+// WebRTC ICE config for voice chat.
+// Priority: Cloudflare Realtime TURN (TURN_KEY_ID + TURN_KEY_API_TOKEN —
+// credentials are minted fresh server-side and cached) -> static TURN
+// (TURN_URLS/TURN_USERNAME/TURN_CREDENTIAL, e.g. Metered) -> public
+// STUN + shared Metered OpenRelay TURN fallback.
+let cfIceCache = { iceServers: null, expiresAt: 0 };
+let cfMintBackoffUntil = 0;
+async function getCloudflareIceServers() {
+  const keyId = process.env.TURN_KEY_ID;
+  const token = process.env.TURN_KEY_API_TOKEN;
+  if (!keyId || !token) return null;
+  if (Date.now() < cfMintBackoffUntil) return null;
+  if (cfIceCache.iceServers && Date.now() < cfIceCache.expiresAt) return cfIceCache.iceServers;
+  const ttl = 86400;
+  const resp = await fetch('https://rtc.live.cloudflare.com/v1/turn/keys/' + encodeURIComponent(keyId) + '/credentials/generate-ice-servers', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ttl: ttl })
+  });
+  if (!resp.ok) throw new Error('Cloudflare TURN mint failed: HTTP ' + resp.status);
+  const data = await resp.json();
+  if (!data || !Array.isArray(data.iceServers) || data.iceServers.length === 0) {
+    throw new Error('Cloudflare TURN mint returned no iceServers');
+  }
+  cfIceCache = { iceServers: data.iceServers, expiresAt: Date.now() + (ttl - 3600) * 1000 };
+  return data.iceServers;
+}
+
+app.get('/api/ice-config', async (_req, res) => {
+  if (process.env.TURN_KEY_ID && process.env.TURN_KEY_API_TOKEN) {
+    try {
+      const cfServers = await getCloudflareIceServers();
+      if (cfServers) return res.json({ iceServers: cfServers, provider: 'cloudflare' });
+    } catch (err) {
+      cfMintBackoffUntil = Date.now() + 120000;
+      console.error('[ICE] Cloudflare TURN mint failed, falling back:', err.message);
+    }
+  }
   const iceServers = [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' }
@@ -1102,14 +1135,14 @@ app.get('/api/ice-config', (_req, res) => {
       username: process.env.TURN_USERNAME || '',
       credential: process.env.TURN_CREDENTIAL || ''
     });
-  } else {
-    iceServers.push({
-      urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443', 'turns:openrelay.metered.ca:443'],
-      username: 'openrelayproject',
-      credential: 'openrelayproject'
-    });
+    return res.json({ iceServers: iceServers, provider: 'static-turn' });
   }
-  res.json({ iceServers: iceServers });
+  iceServers.push({
+    urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443', 'turns:openrelay.metered.ca:443'],
+    username: 'openrelayproject',
+    credential: 'openrelayproject'
+  });
+  res.json({ iceServers: iceServers, provider: 'openrelay-fallback' });
 });
 app.delete('/api/players/:id', async (req, res) => {
   const token = req.cookies && req.cookies[SESSION_COOKIE];
