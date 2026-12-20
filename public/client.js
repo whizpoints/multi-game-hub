@@ -2657,10 +2657,11 @@ function renderHearButtons() {
 function effectiveMuted() { return !voiceState.micLive && !voicePttActive; }
 function refreshTrackGate() {
   if (!voiceState.stream) return;
-  // Noise gate: only transmit while voice is above the noise floor
-  // (gateUntil is refreshed by the analyser loop + a grace window on unmute),
-  // so dice/rolling/TV sounds don't leak through between words.
-  const open = !voiceState.muted && Date.now() < voiceState.gateUntil;
+  // Continuous transmission while unmuted. A hard noise gate chops normal
+  // speech into fragments (heard as a few seconds every so often), so we
+  // rely on the browser's noiseSuppression DSP instead and keep the track
+  // steadily enabled whenever the mic is unmuted (live click or PTT hold).
+  const open = !voiceState.muted;
   voiceState.stream.getTracks().forEach(function (t) { t.enabled = open; });
 }
 function applyVoiceMuteState() {

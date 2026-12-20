@@ -3125,7 +3125,9 @@ socket.on('gameOver', (data) => {
     let monoPttActive = false;
     function refreshMonoGate() {
       if (!vs.stream) return;
-      const open = !vs.muted && Date.now() < vs.gateUntil;
+      // Continuous transmission while unmuted (browser noiseSuppression
+      // handles background noise; a hard gate chops speech into fragments).
+      const open = !vs.muted;
       vs.stream.getTracks().forEach(function (t) { t.enabled = open; });
     }
     function renderMonoVoiceBtn() {
