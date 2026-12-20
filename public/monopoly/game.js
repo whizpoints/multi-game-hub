@@ -159,7 +159,7 @@ function initBoard() {
 
 
 
-window.socket = io('/monopoly');
+window.socket = io('/monopoly', { transports: ['websocket', 'polling'] });
 const socket = window.socket;
 let currentGameState = null;
 let isAnimatingHops = false;
@@ -3088,18 +3088,38 @@ socket.on('gameOver', (data) => {
     const voiceBtn = document.getElementById('mono-voice-btn');
     const hearBtn = document.getElementById('mono-hear-btn');
 
+    const monoPingSamples = [];
+    let monoPingInFlight = false;
     async function measureMonoPing() {
-      if (!monoSocket.connected) return;
+      if (!monoSocket.connected || monoPingInFlight) return;
+      monoPingInFlight = true;
       const t0 = performance.now();
       try {
-        await monoSocket.timeout(5000).emitWithAck('pingCheck');
+        await monoSocket.timeout(4000).emitWithAck('pingCheck');
         const ms = Math.round(performance.now() - t0);
-        pingEl.textContent = '📶 ' + ms + 'ms';
-        pingEl.style.color = ms < 80 ? '#059669' : ms < 150 ? '#d97706' : '#dc2626';
-      } catch (e) { pingEl.textContent = '📶 --ms'; }
+        monoPingSamples.push(ms);
+        if (monoPingSamples.length > 5) monoPingSamples.shift();
+        const sorted = monoPingSamples.slice().sort(function (a, b) { return a - b; });
+        const median = sorted[Math.floor(sorted.length / 2)];
+        pingEl.textContent = '📶 ' + median + 'ms';
+        pingEl.style.color = median < 80 ? '#059669' : median < 150 ? '#d97706' : '#dc2626';
+      } catch (e) {
+        if (!monoPingSamples.length) { pingEl.textContent = '📶 --ms'; pingEl.style.color = '#64748b'; }
+      } finally {
+        monoPingInFlight = false;
+      }
     }
     setInterval(measureMonoPing, 2000);
     setTimeout(measureMonoPing, 800);
+
+    let monoIceServers = [
+      { urls: 'stun:stun.l.google.com:19302' },
+      { urls: 'stun:stun1.l.google.com:19302' },
+      { urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443', 'turns:openrelay.metered.ca:443'], username: 'openrelayproject', credential: 'openrelayproject' }
+    ];
+    fetch('/api/ice-config').then(function (r) { return r.ok ? r.json() : null; }).then(function (cfg) {
+      if (cfg && Array.isArray(cfg.iceServers) && cfg.iceServers.length) monoIceServers = cfg.iceServers;
+    }).catch(function () {});
 
     const vs = { stream: null, joined: false, micLive: false, hearing: true, muted: true, gateUntil: 0, peers: new Map(), uuidToSocket: new Map() };
     let monoPttActive = false;
@@ -3171,7 +3191,7 @@ socket.on('gameOver', (data) => {
       if (!vs.joined || vs.peers.has(uuid) || !window.RTCPeerConnection) return null;
       const targetSocketId = vs.uuidToSocket.get(uuid);
       if (!targetSocketId) return null;
-      const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }] });
+      const pc = new RTCPeerConnection({ iceServers: monoIceServers });
       if (vs.stream) {
         vs.stream.getTracks().forEach(function (t) { pc.addTrack(t, vs.stream); });
       } else {
@@ -3203,9 +3223,29 @@ socket.on('gameOver', (data) => {
         pc._audioEl = audio;
       };
       pc.onconnectionstatechange = function () {
-        if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
+        if (pc.connectionState === 'closed') {
           if (pc._audioEl) pc._audioEl.remove();
           vs.peers.delete(uuid);
+        }
+      };
+      pc.oniceconnectionstatechange = function () {
+        if (pc.iceConnectionState === 'failed') {
+          if (!pc._iceRestarted) {
+            pc._iceRestarted = true;
+            try {
+              pc.restartIce();
+              pc.createOffer()
+                .then(function (o) { return pc.setLocalDescription(o); })
+                .then(function () { monoSocket.emit('voiceOffer', { targetUuid: uuid, offer: pc.localDescription }); })
+                .catch(function () {});
+            } catch (e) {
+              if (pc._audioEl) pc._audioEl.remove();
+              vs.peers.delete(uuid);
+            }
+          } else {
+            if (pc._audioEl) pc._audioEl.remove();
+            vs.peers.delete(uuid);
+          }
         }
       };
       vs.peers.set(uuid, pc);

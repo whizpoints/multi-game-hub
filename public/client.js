@@ -65,7 +65,7 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 });
 
-const socket = io();
+const socket = io({ transports: ['websocket', 'polling'] });
 
 socket.on('playSound', name => {
   if (window.SoundFX && window.SoundFX[name]) {
@@ -859,9 +859,12 @@ socket.on('lobbyUpdate', (data) => {
           <div class="pubg-telemetry-row">
             <span>${CLIENT_ICONS.star} ${scoreVal} RP</span>
             <span>${CLIENT_ICONS.target} ${winRateVal}% WR</span>
+            <span class="player-progress" title="Completion">🎯 ${p.progress || 0}%</span>
+            ${(p.homeCount || 0) > 0 ? `<span class="home-badge home-badge-inline">🏠 HOME ×${p.homeCount}</span>` : ''}
             <span class="player-ping" data-player-ping="${p.id}" style="color:${(p.ping||0) < 80 ? '#10b981' : (p.ping||0) < 150 ? '#f59e0b' : '#ef4444'};">📶 ${p.ping || 0}ms</span>
             ${p.voiceAvailable ? `<span class="voice-badge-state" data-voice-for="${p.socketId}" style="color:#2563eb;">🎤${p.muted ? ' muted' : ''}</span>` : ''}
           </div>
+          <div class="progress-track lobby-progress-track"><span class="progress-bar" style="display:block;width:${Math.min(100, Math.max(0, p.progress || 0))}%;"></span></div>
 
           <div class="pubg-color-selector">
             <label>TACTICAL SUIT:</label>
@@ -1638,6 +1641,11 @@ function initStatusCards(players) {
           <span title="Active" id="active-stat-${p.id}" style="display:inline-flex;align-items:center;gap:3px;">${CLIENT_ICONS.swords} 0</span>
           <span title="Home" id="home-stat-${p.id}" style="display:inline-flex;align-items:center;gap:3px;">${CLIENT_ICONS.home} 0/${boardConfig.tokensPerPlayer}</span>
         </span>
+        <span class="home-badge" id="home-badge-${p.id}" style="display:none;">🏠 HOME <span id="home-badge-count-${p.id}"></span></span>
+        <span class="progress-wrap" title="Completion">
+          <span class="progress-track"><span class="progress-bar" id="progress-bar-${p.id}"></span></span>
+          <span class="progress-pct" id="progress-pct-${p.id}">0%</span>
+        </span>
       </div>
       <div class="dice-wrapper">
         ${createDiceHTML(p.id)}
@@ -1665,11 +1673,25 @@ function updateStatusCards(players, tokens, rankings = []) {
     const t = tokens[p.color] || Array(total).fill(0);
     const home = t.filter(s => s === 57).length;
     const active = t.filter(s => s > 0 && s < 57).length;
-    
+    const progressSteps = t.reduce((a, s) => a + Math.min(Number(s) || 0, 57), 0);
+    const progressPct = total > 0 ? Math.round((progressSteps / (total * 57)) * 100) : 0;
+
     if ($(`active-stat-${p.id}`)) {
       $(`active-stat-${p.id}`).innerHTML = `${CLIENT_ICONS.swords} ${active}`;
       $(`home-stat-${p.id}`).innerHTML = `${CLIENT_ICONS.home} ${home}/${total}`;
     }
+    const homeBadge = $(`home-badge-${p.id}`);
+    if (homeBadge) {
+      homeBadge.style.display = home > 0 ? 'inline-flex' : 'none';
+      const hc = $(`home-badge-count-${p.id}`);
+      if (hc) hc.textContent = '×' + home;
+    }
+    const cardEl = $(`status-card-${p.id}`);
+    if (cardEl) cardEl.classList.toggle('has-home', home > 0);
+    const bar = $(`progress-bar-${p.id}`);
+    if (bar) bar.style.width = progressPct + '%';
+    const pct = $(`progress-pct-${p.id}`);
+    if (pct) pct.textContent = progressPct + '%';
 
     const rankObj = rankings.find(r => r.playerId === p.id);
     if (rankObj && $(`rank-badge-${p.id}`)) {
@@ -1924,6 +1946,28 @@ async function animateTokenMove(color, tokenIndex, fromStep, toStep) {
 // ══════════════════════════════════════════════════════════════════════════════
 //  TURN UI
 // ══════════════════════════════════════════════════════════════════════════════
+function setMobileTurn(text, colorName, diceRoll) {
+  const banner = $('mobile-turn-banner');
+  if (!banner) return;
+  banner.classList.remove('hidden');
+  const c = COLORS[colorName] || { fill: '#888' };
+  const dot = $('mtb-dot');
+  if (dot) dot.style.background = c.fill;
+  const txt = $('mtb-text');
+  if (txt) txt.textContent = text;
+  const diceEl = $('mtb-dice');
+  if (diceEl) {
+    if (diceRoll) { diceEl.textContent = '🎲 ' + diceRoll; diceEl.classList.remove('hidden'); }
+    else diceEl.classList.add('hidden');
+  }
+  const rollBtn = $('mtb-roll-btn');
+  if (rollBtn) rollBtn.classList.toggle('hidden', !(colorName && myColors.includes(colorName)));
+}
+
+$('mtb-roll-btn')?.addEventListener('click', function () {
+  socket.emit('rollDice');
+});
+
 function updateTurnUI(turnInfo) {
   document.querySelectorAll('.status-card').forEach(sc => sc.classList.remove('active-turn'));
   if (turnInfo && currentGameState && currentGameState.players) {
@@ -1970,6 +2014,11 @@ function updateTurnUI(turnInfo) {
   } else {
     text.textContent = `${turnName}'s Turn`;
   }
+  setMobileTurn(
+    myColors.includes(turnColor) ? 'Your turn, ' + turnName + ' — tap ROLL!' : turnName + "'s turn",
+    turnColor,
+    null
+  );
   clearHighlights();
 }
 
@@ -2076,6 +2125,10 @@ socket.on('diceResult', ({ roll, playerColor, playerId, validMoves, autoEndTurn 
       const playerObj = currentGameState?.players?.find(p => p.id === playerId);
       const pName = playerObj ? playerObj.name : playerColor;
       if (turnText) turnText.innerHTML = `<span class="turn-dice-icon">${CLIENT_ICONS.dice}</span> <span>${pName} rolled a ${roll}</span>`;
+      setMobileTurn(pName + ' rolled a ' + roll, playerColor, roll);
+    }
+    if (myColors.includes(playerColor)) {
+      setMobileTurn('You rolled a ' + roll + (autoEndTurn ? ' — no moves' : ''), playerColor, roll);
     }
   })();
 });
@@ -2109,6 +2162,7 @@ socket.on('tokenMoved', async ({ color, tokenIndex, fromStep, toStep, isCapture,
 });
 
 socket.on('bonusRoll', ({ color }) => {
+  setMobileTurn(myColors.includes(color) ? 'Bonus roll — tap ROLL!' : color + ' gets a bonus roll', color, null);
   if (myColors.includes(color)) {
     const player = currentGameState.players.find(p => p.color === color);
     if (player && !player.isBot) {
@@ -2490,21 +2544,36 @@ function renderPing(ms) {
   ['ping-hud', 'game-ping-hud'].forEach(function (id) {
     const el = $(id);
     if (!el) return;
+    if (!Number.isFinite(ms)) {
+      el.textContent = '📶 --ms';
+      el.classList.remove('ping-good', 'ping-mid', 'ping-bad');
+      return;
+    }
     el.textContent = '📶 ' + Math.round(ms) + 'ms';
     el.classList.remove('ping-good', 'ping-mid', 'ping-bad');
     el.classList.add(pingClass(ms));
   });
 }
+const pingSamples = [];
+let pingInFlight = false;
 async function measurePing() {
-  if (!socket.connected) return;
+  if (!socket.connected || pingInFlight) return;
+  pingInFlight = true;
   const t0 = performance.now();
   try {
-    await socket.timeout(5000).emitWithAck('pingCheck');
+    await socket.timeout(4000).emitWithAck('pingCheck');
     const ms = Math.round(performance.now() - t0);
-    renderPing(ms);
-    socket.emit('pingReport', { ms: ms, playerId: persistentId });
+    pingSamples.push(ms);
+    if (pingSamples.length > 5) pingSamples.shift();
+    const sorted = pingSamples.slice().sort(function (a, b) { return a - b; });
+    const median = sorted[Math.floor(sorted.length / 2)];
+    renderPing(median);
+    socket.emit('pingReport', { ms: median, playerId: persistentId });
   } catch (e) {
-    renderPing(999);
+    // Keep showing the last good median instead of spiking to a fake 999ms.
+    if (!pingSamples.length) renderPing(NaN);
+  } finally {
+    pingInFlight = false;
   }
 }
 setInterval(measurePing, 2000);
@@ -2520,7 +2589,16 @@ socket.on('pingUpdate', function (data) {
   });
 });
 
-// ── Voice chat (WebRTC mesh, STUN; TURN recommended for strict NATs) ──
+// ── Voice chat (WebRTC mesh; STUN + TURN from /api/ice-config) ──
+let voiceIceServers = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443', 'turns:openrelay.metered.ca:443'], username: 'openrelayproject', credential: 'openrelayproject' }
+];
+fetch('/api/ice-config').then(function (r) { return r.ok ? r.json() : null; }).then(function (cfg) {
+  if (cfg && Array.isArray(cfg.iceServers) && cfg.iceServers.length) voiceIceServers = cfg.iceServers;
+}).catch(function () {});
+
 const voiceState = {
   stream: null,
   joined: false,
@@ -2544,6 +2622,9 @@ socket.on('lobbyUpdate', function (data) {
 function voiceButtons() { return document.querySelectorAll('.voice-toggle-btn'); }
 let voicePttActive = false;
 function renderVoiceButtons() {
+  const anyPeerConnected = Array.from(voiceState.peers.values()).some(function (e) {
+    return e.pc.connectionState === 'connected' || e.pc.connectionState === 'completed';
+  });
   voiceButtons().forEach(function (b) {
     b.classList.toggle('voice-on', voiceState.joined);
     b.classList.toggle('voice-muted', voiceState.joined && voiceState.muted);
@@ -2555,10 +2636,10 @@ function renderVoiceButtons() {
       b.textContent = '🎤 Mic Off · Listen';
       b.title = 'Listening only. Click to turn your mic on · Alt+Click to leave voice';
     } else if (voiceState.muted) {
-      b.textContent = '🎤 Mic Muted';
+      b.textContent = '🎤 Mic Muted' + (anyPeerConnected ? ' 📞' : '');
       b.title = 'Click for live mic · Hold button/SPACE to talk · Alt+Click leaves voice. You can always hear others while joined.';
     } else {
-      b.textContent = '🎤 Mic Live';
+      b.textContent = '🎤 Mic Live' + (anyPeerConnected ? ' 📞' : '');
       b.title = 'Click to mute mic (hearing stays on) · Alt+Click leaves voice · Headphones recommended';
     }
   });
@@ -2614,12 +2695,7 @@ function closeAllVoicePeers() {
 function createVoicePeer(remoteId, initiator) {
   if (!voiceState.joined || voiceState.peers.has(remoteId)) return null;
   if (!window.RTCPeerConnection) return null;
-  const pc = new RTCPeerConnection({
-    iceServers: [
-      { urls: 'stun:stun.l.google.com:19302' },
-      { urls: 'stun:stun1.l.google.com:19302' }
-    ]
-  });
+  const pc = new RTCPeerConnection({ iceServers: voiceIceServers });
   if (voiceState.stream) {
     voiceState.stream.getTracks().forEach(function (t) { pc.addTrack(t, voiceState.stream); });
   } else {
@@ -2654,7 +2730,26 @@ function createVoicePeer(remoteId, initiator) {
     if (entry) entry.audio = audio;
   };
   pc.onconnectionstatechange = function () {
-    if (pc.connectionState === 'failed' || pc.connectionState === 'closed') closeVoicePeer(remoteId);
+    if (pc.connectionState === 'connected' || pc.connectionState === 'completed') renderVoiceButtons();
+    if (pc.connectionState === 'closed') closeVoicePeer(remoteId);
+  };
+  pc.oniceconnectionstatechange = function () {
+    if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') renderVoiceButtons();
+    if (pc.iceConnectionState === 'failed') {
+      const ent = voiceState.peers.get(remoteId);
+      if (ent && !ent._iceRestarted) {
+        ent._iceRestarted = true;
+        try {
+          pc.restartIce();
+          pc.createOffer()
+            .then(function (offer) { return pc.setLocalDescription(offer); })
+            .then(function () { socket.emit('voiceOffer', { targetSocketId: remoteId, offer: pc.localDescription }); })
+            .catch(function () {});
+        } catch (e) { closeVoicePeer(remoteId); }
+      } else {
+        closeVoicePeer(remoteId);
+      }
+    }
   };
   const entry = { pc: pc, audio: null };
   voiceState.peers.set(remoteId, entry);

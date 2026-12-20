@@ -1975,6 +1975,63 @@ th { color: var(--text-muted); font-weight: 600; font-size: 0.85rem; text-transf
   font-weight: 700 !important;
 }
 
+/* Home badges + completion progress */
+.home-badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  background: linear-gradient(135deg, #f59e0b, #d97706);
+  color: #fff; font-weight: 900; font-size: 0.78rem; letter-spacing: 0.4px;
+  padding: 4px 10px; border-radius: 999px;
+  box-shadow: 0 2px 10px rgba(245,158,11,0.45);
+  width: fit-content;
+}
+.home-badge-inline { font-size: 0.72rem; padding: 3px 8px; }
+.status-card.has-home {
+  border-color: rgba(245,158,11,0.65) !important;
+  box-shadow: 0 0 0 2px rgba(245,158,11,0.25), 0 4px 14px rgba(15,23,42,0.08);
+}
+.progress-wrap { display: inline-flex; align-items: center; gap: 8px; }
+.progress-track {
+  display: inline-block; width: 110px; height: 10px; border-radius: 999px;
+  background: #e2e8f0; overflow: hidden; vertical-align: middle;
+}
+.progress-bar {
+  display: block; height: 100%; width: 0%;
+  background: linear-gradient(90deg, #38bdf8, #10b981);
+  border-radius: 999px; transition: width 0.5s ease;
+}
+.progress-pct { font-weight: 900; font-size: 0.85rem; color: #334155; min-width: 38px; }
+.lobby-progress-track { display: block; width: 100%; margin: 4px 0 2px; }
+.player-progress { font-weight: 800; color: #0284c7; }
+
+/* Mobile turn/dice banner */
+.mobile-turn-banner {
+  display: none;
+  position: sticky; top: 8px; z-index: 60;
+  align-items: center; gap: 10px;
+  background: #fff; border: 1.5px solid var(--glass-border, #e2e8f0);
+  border-radius: 16px; padding: 10px 14px; margin-bottom: 12px;
+  box-shadow: 0 6px 20px rgba(15,23,42,0.12);
+  font-weight: 800; font-size: 1rem; color: #0f172a;
+}
+.mtb-dot { width: 16px; height: 16px; border-radius: 50%; background: #888; flex: 0 0 auto; box-shadow: 0 0 0 3px rgba(15,23,42,0.08); }
+.mtb-text { flex: 1; }
+.mtb-dice { font-size: 1.15rem; background: #f8fafc; border: 1.5px solid #e2e8f0; border-radius: 10px; padding: 4px 10px; }
+.mtb-roll-btn {
+  background: linear-gradient(135deg, #2563eb, #1d4ed8); color: #fff; border: none;
+  font-weight: 900; font-size: 1rem; border-radius: 12px; padding: 12px 20px;
+  min-height: 48px; cursor: pointer; box-shadow: 0 4px 14px rgba(37,99,235,0.4);
+}
+@media (max-width: 900px) {
+  .mobile-turn-banner { display: flex; }
+  .mobile-turn-banner.hidden { display: none !important; }
+  /* Bigger touch targets on phones */
+  .dice-scene { width: 72px; height: 72px; }
+  .dice-wrapper { flex-basis: 88px; }
+  .roll-action button { min-height: 48px; font-size: 1rem; }
+  .status-card { padding: 16px; }
+  .progress-track { width: 90px; }
+}
+
 /* Rooms / latency / voice */
 .ping-hud {
   font-weight: 800;

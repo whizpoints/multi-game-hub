@@ -447,6 +447,10 @@ function playersArray(room) {
     if (!p) return null;
     const isBot = !!(p.isBot || pid.startsWith('bot_'));
     const pubg = getPlayerPubgProfile(p.name, isBot, p.botTrait);
+    const toks = gs.tokens[p.color] || [];
+    const homeCount = toks.filter(function (s) { return s === 57; }).length;
+    const progressSteps = toks.reduce(function (a, s) { return a + Math.min(Number(s) || 0, 57); }, 0);
+    const progress = gs.tokensPerPlayer > 0 ? Math.round((progressSteps / (gs.tokensPerPlayer * 57)) * 100) : 0;
     return {
       id: pid,
       name: p.name,
@@ -460,6 +464,8 @@ function playersArray(room) {
       ping: (room.pingByPid && room.pingByPid[pid]) || 0,
       muted: !!(p.socketId && room.voice.get(p.socketId) && room.voice.get(p.socketId).muted),
       voiceAvailable: !!(p.socketId && room.voice.has(p.socketId)),
+      homeCount: homeCount,
+      progress: progress,
       ...pubg
     };
   }).filter(Boolean);
@@ -1078,6 +1084,32 @@ app.get('/api/board-config', (req, res) => {
 
 app.get('/api/rooms', (_req, res) => {
   res.json(roomList());
+});
+
+// WebRTC ICE config for voice chat. Set TURN_URLS (comma-separated),
+// TURN_USERNAME and TURN_CREDENTIAL in the environment for production TURN
+// (e.g. Cloudflare Realtime / Twilio / Metered). Without them we fall back
+// to public STUN + the shared Metered OpenRelay TURN (best-effort).
+app.get('/api/ice-config', (_req, res) => {
+  const iceServers = [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' }
+  ];
+  const turnUrls = String(process.env.TURN_URLS || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+  if (turnUrls.length > 0) {
+    iceServers.push({
+      urls: turnUrls,
+      username: process.env.TURN_USERNAME || '',
+      credential: process.env.TURN_CREDENTIAL || ''
+    });
+  } else {
+    iceServers.push({
+      urls: ['turn:openrelay.metered.ca:80', 'turn:openrelay.metered.ca:443', 'turns:openrelay.metered.ca:443'],
+      username: 'openrelayproject',
+      credential: 'openrelayproject'
+    });
+  }
+  res.json({ iceServers: iceServers });
 });
 app.delete('/api/players/:id', async (req, res) => {
   const token = req.cookies && req.cookies[SESSION_COOKIE];
